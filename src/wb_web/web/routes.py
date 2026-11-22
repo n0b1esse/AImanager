@@ -36,18 +36,18 @@ from wb_web.auth.deps import get_optional_user
 from wb_web.auth.service import login_direct, request_magic_link
 from wb_web.billing.access import resolve_access
 from wb_web.billing.activate import activate_subscription
-from wb_web.billing.plans import PLANS, get_plan, normalize_plan
+from wb_web.billing.plans import PLANS, get_plan, max_shops_for, normalize_plan
 from wb_web.core.config import get_settings
-from wb_web.core.events import track
+from wb_web.core.events import track, zero_edit_meta
 from wb_web.core.security import SecretEncryptor, mask_secret
 from wb_web.core.session import SESSION_COOKIE, SESSION_TTL_SECONDS, sign_session
 from wb_web.db.base import get_session
 from wb_web.db.models import AdminAuditLog, LLMProvider, Review, Shop, Subscription, User
 from wb_web.niches import load_packs
 from wb_web.queue import publish_review
+from wb_web.queue.factory import build_publisher_for_shop
 from wb_web.stats import admin_sales, client_stats
-from wb_web.wb.adapter import WBReviewsAdapter
-from wb_web.wb.sync import build_client_for_shop, sync_shop_reviews, verify_shop_connection
+from wb_web.wb.sync import sync_shop_reviews, verify_shop_connection
 
 logger = logging.getLogger("wb_web.web")
 
@@ -309,6 +309,13 @@ async def shops_create(
 ):
     user, access, _ = await _ctx(request, session)
     _require_access(access)
+    max_shops = max_shops_for(access.plan)
+    if max_shops is not None:
+        count = (
+            await session.execute(select(func.count(Shop.id)).where(Shop.owner_id == user.id))
+        ).scalar_one()
+        if count >= max_shops:
+            return _with_msg("/app/shops", f"Лимит кабинетов вашего тарифа: {max_shops}", "err")
     niche_ids = niche_ids or []
     name = name.strip()
     marketplace = marketplace if marketplace in {"wb", "ozon"} else "wb"
@@ -567,13 +574,20 @@ async def review_approve(request: Request, session: SessionDep, shop_id: int, re
         return _with_msg("/app/reviews", "Одобрять можно только готовый ответ", "err")
     review.state = "approved"
     await session.commit()
-    await track(session, event="review.approved", user_id=user.id, shop_id=shop_id)
+    await track(
+        session,
+        event="review.approved",
+        user_id=user.id,
+        shop_id=shop_id,
+        meta=zero_edit_meta(review.ai_raw_text, review.generated_text),
+    )
     return _with_msg("/app/reviews", "Ответ одобрен. Публикация — только по кнопке «Опубликовать».")
 
 
 @router.post("/app/shops/{shop_id}/reviews/{review_id}/skip")
 async def review_skip(request: Request, session: SessionDep, shop_id: int, review_id: int):
     user, access, _ = await _ctx(request, session)
+    _require_access(access)  # P2-2: skip is a mutation and must respect the billing gate
     review = await _owned_review(session, user, shop_id, review_id)
     if review is None:
         return _with_msg("/app/reviews", "Отзыв не найден", "err")
@@ -593,11 +607,17 @@ async def review_publish(request: Request, session: SessionDep, shop_id: int, re
     if review.state != "approved":
         return _with_msg("/app/reviews", "Публикация доступна только из статуса «одобрено»", "err")
     shop = await _owned_shop(session, user, shop_id)
-    client = build_client_for_shop(shop)  # type: ignore[arg-type]
+    publisher, client = build_publisher_for_shop(shop)
     try:
-        result = await publish_review(session, review, WBReviewsAdapter(client))
+        result = await publish_review(session, review, publisher)
         if result.outcome == "published":
-            await track(session, event="review.published", user_id=user.id, shop_id=shop_id)
+            await track(
+                session,
+                event="review.published",
+                user_id=user.id,
+                shop_id=shop_id,
+                meta=zero_edit_meta(review.ai_raw_text, review.generated_text),
+            )
             return _with_msg("/app/reviews", "Ответ опубликован в Wildberries")
         if result.outcome == "remote_already_answered":
             return _with_msg("/app/reviews", "На стороне WB уже есть ответ — отмечен опубликованным")

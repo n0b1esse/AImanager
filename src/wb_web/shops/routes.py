@@ -9,10 +9,11 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from wb_web.auth.deps import CurrentShop, CurrentUser, SessionDep
 from wb_web.billing.access import ActiveAccess
+from wb_web.billing.plans import max_shops_for
 from wb_web.core.security import SecretEncryptor, mask_secret
 from wb_web.db.models import Shop
 from wb_web.niches import load_packs
@@ -62,6 +63,23 @@ def _public(shop: Shop) -> dict:
 
 @router.post("", status_code=201)
 async def create_shop(body: CreateShopBody, user: CurrentUser, session: SessionDep, _access: ActiveAccess) -> dict:
+    # P0-4: enforce the public cabinet limit on the server, not just in marketing.
+    max_shops = max_shops_for(_access.plan)
+    if max_shops is not None:
+        count = (
+            await session.execute(
+                select(func.count(Shop.id)).where(Shop.owner_id == user.id)
+            )
+        ).scalar_one()
+        if count >= max_shops:
+            raise HTTPException(
+                status_code=402,
+                detail={
+                    "error": "shop_limit_reached",
+                    "plan": _access.plan,
+                    "limit": max_shops,
+                },
+            )
     name = body.name.strip()
     available = set(load_packs())
     unknown = [nid for nid in body.niche_ids if nid not in available]
@@ -163,10 +181,12 @@ async def get_shop(shop: CurrentShop) -> dict:
 
 
 class AIConfigBody(BaseModel):
-    provider: Literal["openai", "openai_compatible", "ollama"] | None = None
-    model: str | None = Field(default=None, max_length=120)
-    base_url: str | None = Field(default=None, max_length=300)
-    api_key: str | None = Field(default=None, max_length=4000)  # write-only; "" clears
+    """P1-1: provider/model/base_url/api_key belong to the owner only (managed LLM).
+
+    They are intentionally absent here so a tenant cannot make the server POST to an
+    arbitrary URL (SSRF) or override the admin-controlled provider chain.
+    """
+
     instructions: str | None = Field(default=None, max_length=4000)
     style: Literal["friendly", "formal", "neutral", "premium", "warm", "concise"] | None = None
     response_length: Literal["very_short", "short", "medium", "detailed"] | None = None
@@ -203,8 +223,6 @@ def _ai_public(shop: Shop) -> dict:
 
 
 _FIELD_MAP = {
-    "provider": "ai_provider",
-    "model": "ai_model",
     "instructions": "ai_instructions",
     "style": "ai_style",
     "response_length": "ai_response_length",
@@ -226,12 +244,6 @@ async def update_ai_config(
     shop: CurrentShop, body: AIConfigBody, session: SessionDep, _access: ActiveAccess
 ) -> dict:
     data = body.model_dump(exclude_unset=True)
-    if "api_key" in data:
-        raw_key = (data.pop("api_key") or "").strip()
-        shop.ai_api_key_encrypted = "" if raw_key == "" else SecretEncryptor.from_settings().encrypt(raw_key)
-    if "base_url" in data:
-        raw_url = (data.pop("base_url") or "").strip()
-        shop.ai_base_url = raw_url or None
     for key, attr in _FIELD_MAP.items():
         if key in data:
             setattr(shop, attr, data[key])

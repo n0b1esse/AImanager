@@ -34,6 +34,29 @@ PLANS: dict[str, dict[str, str]] = {
 
 DEFAULT_PLAN = "starter"
 
+# Server-side enforcement of the public tariff promise (site/pricing.html):
+# Старт 1–3 кабинета, Рост 4–5, Масштаб 6+ (без жёсткого верха).
+MAX_SHOPS: dict[str, int | None] = {
+    "starter": 3,
+    "pro": 5,
+    "business": None,
+}
+
+# Soft monthly answer budgets shown on the landing page. Exceeding → autopilot pause.
+MAX_ANSWERS_PER_MONTH: dict[str, int | None] = {
+    "starter": 300,
+    "pro": 1500,
+    "business": 5000,
+}
+
+
+def max_shops_for(plan: str | None) -> int | None:
+    return MAX_SHOPS.get(normalize_plan(plan) or DEFAULT_PLAN)
+
+
+def max_answers_for(plan: str | None) -> int | None:
+    return MAX_ANSWERS_PER_MONTH.get(normalize_plan(plan) or DEFAULT_PLAN)
+
 
 def normalize_plan(value: str | None) -> str | None:
     """Return a known plan key or None. Never trust a raw query/form value."""

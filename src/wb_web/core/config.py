@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,8 +20,7 @@ class Settings(BaseSettings):
     session_secret: str = "dev-only-change-me"
     # Magic link lifetime in minutes.
     magic_link_ttl_minutes: int = 15
-    # TEMPORARY: sign in immediately after entering email, without sending a link.
-    # Enable until SMTP/mailboxes are ready, then set DIRECT_LOGIN=false again.
+    # Local-dev only. Entering any email logs straight in — never enable in production (P0-1).
     direct_login: bool = False
     sentry_dsn: str = ""
     # Subscription prices for the internal sales dashboard (price_seller_unit = ваша валюта)
@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_starttls: bool = True
+
+    @model_validator(mode="after")
+    def _reject_insecure_production(self) -> Settings:
+        """P0-1: direct login by arbitrary email must never reach production."""
+        if self.app_env == "production" and self.direct_login:
+            raise ValueError("DIRECT_LOGIN=true is forbidden when APP_ENV=production (P0-1)")
+        return self
 
 
 @lru_cache

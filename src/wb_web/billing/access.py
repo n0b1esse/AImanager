@@ -65,6 +65,9 @@ def compute_access(
     plan = subscription.plan
 
     if plan == "trial":
+        # P2-1: an explicitly cancelled/read-only trial is blocked even if the date is in the future.
+        if status in ("cancelled", "read_only"):
+            return AccessContext(False, "read_only", plan, status, status, trial_end, period_end)
         if trial_end is not None and trial_end > now:
             return AccessContext(True, "trial", plan, status, None, trial_end, period_end)
         return AccessContext(False, "read_only", plan, status, "trial_expired", trial_end, period_end)

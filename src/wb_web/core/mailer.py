@@ -42,12 +42,14 @@ def build_magic_link_email(*, to: str, link: str, ttl_minutes: int) -> EmailMess
 async def send_email(message: EmailMessage) -> str:
     settings = get_settings()
     if not settings.smtp_host:
-        # Console backend: visible in server logs for local development
+        # P1-2: never log the message body — it carries the one-time login token.
+        if settings.app_env == "production":
+            logger.error("[MAIL] SMTP_HOST is empty in production — magic-link delivery disabled")
+            raise RuntimeError("SMTP backend is not configured in production")
         logger.warning(
-            "[MAIL console] to=%s subject=%r body_preview=%r",
+            "[MAIL console] to=%s subject=%r (body omitted, contains one-time token)",
             message.get("To"),
             message.get("Subject"),
-            (message.get_content() or "")[:400],
         )
         return "console"
 

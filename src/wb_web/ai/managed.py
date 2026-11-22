@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from sqlalchemy import select
@@ -32,8 +33,11 @@ class ManagedProvider(BaseAIProvider):
                 client=self.client,
             )
             try:
-                return await provider.generate(context, profile)
-            except AIProviderError as exc:
+                # P1-4: a malformed 200 must not abort the whole fallback chain, and
+                # one hanging endpoint must not stall the single worker indefinitely.
+                async with asyncio.timeout(30):
+                    return await provider.generate(context, profile)
+            except (AIProviderError, ValueError) as exc:
                 errors.append(f"{endpoint['label']}/{endpoint['model']}: {exc}")
         raise AIProviderError("Все настроенные LLM недоступны: " + "; ".join(errors))
 

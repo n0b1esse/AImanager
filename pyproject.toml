@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "wb-review-ai-web"
 version = "0.1.0"
-description = "WB Review AI — SaaS: AI-ответы на отзывы Wildberries (BYOK)"
+description = "WB Review AI — SaaS: AI-ответы на отзывы Wildberries и Ozon (managed LLM)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "LicenseRef-Proprietary"

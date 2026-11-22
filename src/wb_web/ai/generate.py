@@ -24,9 +24,11 @@ from wb_web.ai.providers import (
     OpenAICompatibleProvider,
     OpenAIProvider,
 )
+from wb_web.billing.plans import max_answers_for
 from wb_web.core.events import track
+from wb_web.core.http import get_http_client
 from wb_web.core.security import SecretEncryptor
-from wb_web.db.models import Review, Shop
+from wb_web.db.models import ProductEvent, Review, Shop, Subscription
 from wb_web.niches import get_packs_for_shop
 
 MODEL_DEFAULTS = {"openai": "gpt-4.1-mini", "ollama": "gemma3:4b"}  # openai_compatible: required from shop config
@@ -86,6 +88,21 @@ async def _generated_today(session: AsyncSession, shop_id: int) -> int:
     return int(count)
 
 
+async def _generated_this_month(session: AsyncSession, shop_id: int) -> int:
+    now = datetime.now(UTC)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    count = (
+        await session.execute(
+            select(func.count(ProductEvent.id)).where(
+                ProductEvent.event == "review.generated",
+                ProductEvent.shop_id == shop_id,
+                ProductEvent.created_at >= month_start,
+            )
+        )
+    ).scalar_one()
+    return int(count)
+
+
 async def _recent_answers(session: AsyncSession, shop_id: int, limit: int = 6) -> tuple[str, ...]:
     rows = (
         await session.execute(
@@ -134,12 +151,28 @@ async def generate_for_review(
     provider: BaseAIProvider | None = None,
     client: Any = None,
 ) -> GenerationResult:
+    # P1-3: reuse one httpx client instead of one socket pool per review.
+    if client is None:
+        client = get_http_client()
+    # P1-7: lock the shop row so concurrent requests/workers cannot both pass the cap.
+    await session.execute(select(Shop.id).where(Shop.id == shop.id).with_for_update())
+
     limit = shop.ai_daily_limit if shop.ai_daily_limit is not None else 200
     if limit <= 0:
         raise DailyLimitExceeded("AI generation is disabled for this shop (ai_daily_limit=0)")
     used = await _generated_today(session, shop.id)
     if used >= limit:
         raise DailyLimitExceeded(f"daily AI limit reached ({used}/{limit})")
+
+    # P0-4: the monthly answer budget from the tariff is enforced here, not just advertised.
+    subscription = (
+        await session.execute(select(Subscription).where(Subscription.user_id == shop.owner_id))
+    ).scalar_one_or_none()
+    monthly = max_answers_for(subscription.plan if subscription else None)
+    if monthly is not None:
+        used_month = await _generated_this_month(session, shop.id)
+        if used_month >= monthly:
+            raise DailyLimitExceeded(f"monthly answer budget reached ({used_month}/{monthly})")
 
     recent = await _recent_answers(session, shop.id)
     context, profile = build_context_and_profile(shop, review, recent)
@@ -159,6 +192,7 @@ async def generate_for_review(
 
     now = datetime.now(UTC)
     review.generated_text = result.text
+    review.ai_raw_text = result.text
     review.ai_model = result.model
     review.ai_tokens_total = result.usage.total_tokens
     review.generated_at = now

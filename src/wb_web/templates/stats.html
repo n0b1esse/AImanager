@@ -6,7 +6,10 @@
 <div class="grid cols-3">
   <div class="panel stat"><div class="num">{{ stats.published_7d }}</div><div class="lbl">Опубликовано за 7 дней</div></div>
   <div class="panel stat"><div class="num">{{ stats.published_30d }}</div><div class="lbl">Опубликовано за 30 дней</div></div>
-  <div class="panel stat"><div class="num">{{ stats.hours_saved_30d }} ч</div><div class="lbl">Сэкономлено времени за 30 дней (≈5 мин на ответ)</div></div>
+  <div class="panel stat">
+    <div class="num">{% if stats.zero_edit_rate is not none %}{{ (stats.zero_edit_rate * 100) | round(0) }}%{% else %}—{% endif %}</div>
+    <div class="lbl">Ответов без правок за 30 дней (главная метрика)</div>
+  </div>
 </div>
 
 <div class="grid cols-3">
@@ -19,6 +22,6 @@
   <div style="background:var(--panel-2);border-radius:8px;height:12px;overflow:hidden">
     <div style="height:100%;width:{{ (stats.approval_rate * 100) | round(0) }}%;background:linear-gradient(135deg,var(--accent),var(--accent-2))"></div>
   </div>
-  <p class="muted small" style="margin-top:10px">Показатели считаются по событиям использования (вход, генерация, одобрение, публикация). Метрика «доля ответов, ушедших без правок на первом согласовании» появится после пилота — она будет главной для доработки нишевых паков.</p>
+  <p class="muted small" style="margin-top:10px">Показатели считаются по событиям использования (вход, генерация, одобрение, публикация). «Без правок» — опубликованный ответ, совпадающий с сгенерированным; измеряется с ноября 2026. Оценка «сэкономленных часов» в старых отчётах была условной (≈5 мин на ответ) и больше не используется как главный показатель.</p>
 </div>
 {% endblock %}

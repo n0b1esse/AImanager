@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Авто-ответчик отвечает на отзывы Wildberries вашим LLM в стилистике вашей ниши: подключение за 5 минут, публикация после вашего апрува. 7 дней триала.">
-<title>Авто-ответчик — ответы на отзывы Wildberries от вашего ИИ</title>
+<meta name="description" content="Авто-ответчик отвечает на отзывы Wildberries в стилистике вашей ниши: AI уже подключён, публикация после вашего апрува. 7 дней триала.">
+<title>Авто-ответчик — AI-ответы на отзывы Wildberries</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2314b8a6'/><text x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'>A</text></svg>">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -33,14 +33,14 @@
 <section class="hero">
   <div class="wrap hero-grid">
     <div class="hero-copy">
-      <span class="eyebrow">Wildberries · отзывы · ваш LLM</span>
+      <span class="eyebrow">Wildberries · отзывы · AI внутри</span>
       <h1>Менеджеры тратят часы на ответы.<br><span class="grad">Ваш ИИ отвечает за 2 минуты в день.</span></h1>
-      <p class="lead">Авто-ответчик забирает рутину: забирает новые отзывы из вашего кабинета WB, генерирует индивидуальные ответы вашим ИИ (OpenAI / OpenAI-compatible / Ollama) в стилистике ниши — и публикует их после вашего апрува. Или сам, если включили автопилот.</p>
+      <p class="lead">Авто-ответчик забирает рутину: забирает новые отзывы из вашего кабинета WB, генерирует индивидуальные ответы в стилистике ниши — и публикует их после вашего апрува. Или сам, если включили автопилот. Модель уже подключена: ключ настраивать не нужно.</p>
       <div class="hero-ctas">
         <a class="btn btn-primary" href="/login">Начать бесплатно</a>
         <a class="btn btn-ghost" href="#how">Как это работает →</a>
       </div>
-      <p class="micro">7 дней триала · без карты · свой LLM-ключ · отменить можно в любой момент</p>
+      <p class="micro">7 дней триала · без карты · AI уже подключён · отменить можно в любой момент</p>
     </div>
 
     <div class="hero-demo" aria-hidden="true">
@@ -94,8 +94,8 @@
       </div>
       <div class="step">
         <div class="step-num">2</div>
-        <h3>Подключаете свой ИИ</h3>
-        <p>OpenAI, любой OpenAI-совместимый endpoint или локальная Ollama. Выбираете нишу кабинета — и ассистент получает «навыки общения» этой ниши: лексику, границы утверждений, тон.</p>
+        <h3>Выбираете нишу и голос</h3>
+        <p>Выбираете нишу кабинета — и ассистент получает «навыки общения» этой ниши: лексику, границы утверждений, тон. Модель и резервный канал уже настроены: ключ и провайдера подключать не нужно.</p>
       </div>
       <div class="step">
         <div class="step-num">3</div>
@@ -195,7 +195,7 @@
     <h2>Частые вопросы</h2>
     <details>
       <summary>Куда уходит текст отзыва?</summary>
-      <p>В ИИ-провайдера, которого вы подключаете сами (OpenAI / совместимый endpoint / ваша Ollama). То есть текст уезжает в тот ИИ, с которым вы и так работаете. Если подключаете локальную Ollama — никуда не уезжает. Никогда не пишем туда ничего сверх полей отзыва, которые вы видите.</p>
+      <p>Текст отзыва передаётся нашей управляемой модели (OpenAI-совместимый провайдер, при необходимости — резервный). Мы не используем содержимое отзывов для обучения моделей и передаём его только провайдеру генерации. Подробности — в <a href="/privacy">политике конфиденциальности</a>. Вы видите и одобряете каждый ответ до публикации.</p>
     </details>
     <details>
       <summary>Публикует ли сервис без моего ведома?</summary>
@@ -230,17 +230,17 @@
       </select>
       <button class="btn btn-primary" type="submit">Войти в кабинет</button>
     </form>
-    <p class="micro">Сейчас вход без письма — проверка почты появится через пару дней.</p>
+    <p class="micro">Пока действует упрощённый вход без письма; ссылка на почту подключается вместе с SMTP.</p>
   </div>
 </section>
 
 </main>
 
 <footer class="footer">
-  <div class="wrap footer-inner">
+  <div class="wrap footer-inner"><p class="muted small" style="margin-bottom:6px"><a href="/offer">Оферта</a> · <a href="/privacy">Конфиденциальность</a></p>
     <div>
       <a class="logo small" href="/">Авто-ответчик</a>
-      <p class="muted">Ответы на отзывы Wildberries и Ozon от вашего ИИ.<br>Wildberries и Ozon — товарные знаки правообладателей; сервис использует только официальный API.</p>
+      <p class="muted">AI-ответы на отзывы Wildberries и Ozon.<br>Wildberries и Ozon — товарные знаки правообладателей; сервис использует только официальный API.</p>
       <p class="muted small"><a href="/wildberries">Wildberries</a> · <a href="/ozon">Ozon</a> · <a href="/niche">Ниши</a> · <a href="/pricing">Тарифы</a> · <a href="/faq">FAQ</a> · <a href="/blog/avtootvety-wildberries">Блог</a></p>
     </div>
     <div class="muted small">

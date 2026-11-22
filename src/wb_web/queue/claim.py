@@ -10,7 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from wb_web.core.security import generate_token
 from wb_web.db.models import Review
 
-CLAIMABLE_STATES = ("approved",)
+# 'publishing' rows are reclaimable only after their lease expires — the WHERE
+# clause below guarantees that. This is how ambiguous timeouts get reconciled (P0-2).
+CLAIMABLE_STATES = ("approved", "publishing")
 
 
 async def claim_next_task(

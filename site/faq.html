@@ -12,7 +12,7 @@
 {"@context":"https://schema.org","@type":"FAQPage","mainEntity":[
 {"@type":"Question","name":"Публикует ли сервис без моего ведома?","acceptedAnswer":{"@type":"Answer","text":"Нет. По умолчанию ответ сначала приходит вам: проверьте, поправьте, сами нажмите «Опубликовать». Полный автопилот включается отдельно, на каждый магазин."}},
 {"@type":"Question","name":"Что с моим WB-токеном или ключом Ozon?","acceptedAnswer":{"@type":"Answer","text":"Хранится зашифрованным (Fernet), в открытом виде не отображается никогда, используется только для официального API."}},
-{"@type":"Question","name":"Куда уходит текст отзыва?","acceptedAnswer":{"@type":"Answer","text":"В ИИ-провайдера, которого вы подключаете сами. Если подключаете локальную Ollama — текст никуда не уезжает."}},
+{"@type":"Question","name":"Куда уходит текст отзыва?","acceptedAnswer":{"@type":"Answer","text":"Нашей управляемой модели (OpenAI-совместимый провайдер, при необходимости резервный). Мы не используем содержимое отзывов для обучения моделей; текст передаётся только провайдеру генерации. Подробности — в политике конфиденциальности."}},
 {"@type":"Question","name":"Откуда сервис берёт факты о товаре?","acceptedAnswer":{"@type":"Answer","text":"Только из данных карточки и отзыва. Если факт неизвестен — ответ «уточним у команды» и ручная проверка, без выдумывания."}},
 {"@type":"Question","name":"А если ИИ напишет не то?","acceptedAnswer":{"@type":"Answer","text":"Quality-gate на нашей стороне проверяет ответ: пустые, слишком длинные, с обещаниями возврата/компенсации и называниями типа товара отклоняются автоматически."}},
 {"@type":"Question","name":"Работает ли Ozon без «Управления отзывами»?","acceptedAnswer":{"@type":"Answer","text":"Нет: Ozon открывает API отзывов только подписчикам «Управление отзывами» или Premium Pro. Это требование Ozon, а не наше."}},
@@ -46,7 +46,7 @@
   <div class="faq">
     <details open><summary>Публикует ли сервис без моего ведома?</summary><p>Нет. По умолчанию ответ сначала приходит вам: проверьте, поправьте, сами нажмите «Опубликовать». Полный автопилот включается отдельно, на каждый магазин. Опасные темы (брак, суд, отравление, возврат денег) всегда идут на ручную проверку — даже в автопилоте.</p></details>
     <details><summary>Что с моим WB-токеном или ключом Ozon?</summary><p>Токен Wildberries и связка Client-Id + Api-Key Ozon хранятся зашифрованными (Fernet), в открытом виде не отображаются никогда и используются только для официального API. Копирование базы куда-то ещё не перенесёт ключи: без нашего фернет-ключа в зашифрованном виде — мусор.</p></details>
-    <details><summary>Куда уходит текст отзыва?</summary><p>В ИИ-провайдера, которого вы подключаете сами. Если подключаете локальную Ollama — текст никуда не уезжает. Мы не читаем содержимое отзывов и не используем их для обучения.</p></details>
+    <details><summary>Куда уходит текст отзыва?</summary><p>Нашей управляемой модели (OpenAI-совместимый провайдер, при необходимости — резервный канал). Мы не используем содержимое отзывов для обучения моделей и передаём текст только провайдеру генерации. Подробности — в <a href="/privacy">политике конфиденциальности</a>.</p></details>
     <details><summary>Откуда сервис берёт факты о товаре?</summary><p>Только из данных карточки и текста отзыва. Если факт неизвестен — ответ «уточним у команды» и ручная проверка. Выдумывание характеристик, состава, сроков и совместимости в нашем промпте запрещено и дополнительно проверяется quality-gate’ом.</p></details>
     <details><summary>А если ИИ напишет не то?</summary><p>Пустой ответ, слишком длинный, содержащий обещания возврата/компенсации, упоминание ИИ, название типа товара или эмодзи (при выключенных) — отклоняется автоматически. Зная оценку 5★ и пустое поле текста, модель вообще не вызывается, возвращается безопасный шаблон.</p></details>
     <details><summary>Работает ли Ozon без «Управления отзывами»?</summary><p>Нет: Ozon открывает API отзывов (<code>/v2/review/list</code>, <code>/v1/review/comment/create</code>) только подписчикам «Управление отзывами» или Premium Pro. Это требование Ozon, а не наше ограничение.</p></details>
@@ -55,7 +55,7 @@
   </div>
 </div></section>
 
-<footer class="footer"><div class="wrap footer-inner"><div><a class="logo small" href="/">Авто-ответчик</a><p class="muted small"><a href="/wildberries">Wildberries</a> · <a href="/ozon">Ozon</a> · <a href="/niche">Ниши</a> · <a href="/pricing">Тарифы</a> · <a href="/faq">FAQ</a> · <a href="/blog/avtootvety-wildberries">Блог</a></p></div><div class="muted small"><p>hi@avto-otvetchik.com</p></div></div></footer>
+<footer class="footer"><div class="wrap footer-inner"><p class="muted small" style="margin-bottom:6px"><a href="/offer">Оферта</a> · <a href="/privacy">Конфиденциальность</a></p><div><a class="logo small" href="/">Авто-ответчик</a><p class="muted small"><a href="/wildberries">Wildberries</a> · <a href="/ozon">Ozon</a> · <a href="/niche">Ниши</a> · <a href="/pricing">Тарифы</a> · <a href="/faq">FAQ</a> · <a href="/blog/avtootvety-wildberries">Блог</a></p></div><div class="muted small"><p>hi@avto-otvetchik.com</p></div></div></footer>
 <script>
 (function(){
   var btn=document.getElementById('hamburger'), panel=document.getElementById('navpanel');

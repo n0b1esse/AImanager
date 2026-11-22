@@ -40,11 +40,7 @@ def test_full_loop_list_generate_approve_publish(monkeypatch) -> None:
     ).json()["id"]
     review_id = _make_review_orm("loop-shop")
 
-    # BYOK config: ollama needs no key
-    response = client.patch(f"/shops/{shop_id}/ai", json={"provider": "ollama", "model": "gemma3:4b"})
-    assert response.status_code == 200
-    assert response.json()["provider"] == "ollama"
-
+    # Provider/model are owner-managed; tenants configure only voice and limits.
     listed = client.get(f"/shops/{shop_id}/reviews").json()
     assert listed["count"] == 1
     assert listed["reviews"][0]["state"] == "new"
@@ -125,17 +121,20 @@ def test_skip_review() -> None:
     assert response.json()["state"] == "skipped"
 
 
-def test_ai_config_write_only_key_and_masked() -> None:
+def test_ai_config_ignores_provider_fields() -> None:
+    """P1-1: a tenant cannot set provider/base_url/api_key (SSRF + policy bypass)."""
     client = _login("ai-config@example.com")
     shop_id = client.post(
         "/shops", json={"name": "ai-shop", "wb_token": "ai-token-123456789"}
     ).json()["id"]
+    before = client.get(f"/shops/{shop_id}/ai").json()
 
     response = client.patch(
         f"/shops/{shop_id}/ai",
         json={
             "provider": "openai",
             "model": "gpt-4.1-mini",
+            "base_url": "http://169.254.169.254/latest/meta-data",
             "api_key": "sk-secret-1234567890abcdef",
             "instructions": "наш бренд «ТестПром», отвечаем на вы",
             "temperature": 0.4,
@@ -143,23 +142,23 @@ def test_ai_config_write_only_key_and_masked() -> None:
         },
     )
     body = response.json()
-    assert "sk-secret" not in response.text  # raw key never echoed
-    assert body["api_key_configured"] is True
-    assert body["api_key_masked"].endswith("cdef")
+    assert response.status_code == 200
+    assert "sk-secret" not in response.text
+    assert body["api_key_configured"] is False  # tenant key was ignored
+    assert body["provider"] == before["provider"]  # managed (owner-controlled)
+    assert body["base_url"] == before["base_url"]
+    assert body["instructions"] == "наш бренд «ТестПром», отвечаем на вы"
     assert body["temperature"] == 0.4
     assert body["daily_limit"] == 50
 
-    fetched = client.get(f"/shops/{shop_id}/ai").json()
-    assert fetched["api_key_masked"].endswith("cdef")
-    assert "sk-secret" not in client.get(f"/shops/{shop_id}/ai").text
 
-
-def test_clear_api_key() -> None:
+def test_ai_config_does_not_store_any_tenant_key() -> None:
     client = _login("ai-clear@example.com")
     shop_id = client.post(
         "/shops", json={"name": "ai-clear-shop", "wb_token": "ai-clear-token-1234"}
     ).json()["id"]
-    client.patch(f"/shops/{shop_id}/ai", json={"provider": "openai", "api_key": "sk-temp-1234567890"})
-    cleared = client.patch(f"/shops/{shop_id}/ai", json={"api_key": ""}).json()
-    assert cleared["api_key_configured"] is False
-    assert cleared["api_key_masked"] is None
+    body = client.patch(
+        f"/shops/{shop_id}/ai", json={"api_key": "sk-temp-1234567890", "base_url": "http://evil.example"}
+    ).json()
+    assert body["api_key_configured"] is False
+    assert body["api_key_masked"] is None

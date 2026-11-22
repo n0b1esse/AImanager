@@ -5,8 +5,8 @@ from sqlalchemy import select
 
 from wb_web.ai.models import GenerationResult, TokenUsage
 from wb_web.db.base import get_sessionmaker
-from wb_web.db.models import Review, Shop, User
-from wb_web.worker import process_generation_queue
+from wb_web.db.models import Review, Shop, Subscription, User
+from wb_web.worker import process_generation_queue, publish_sweep
 
 
 class StubProvider:
@@ -22,11 +22,28 @@ class StubProvider:
         )
 
 
-async def _seed(email: str, *, mode: str, automation_paused: bool = False, review_state: str = "new"):
+async def _seed(
+    email: str,
+    *,
+    mode: str,
+    automation_paused: bool = False,
+    review_state: str = "new",
+    generated_text: str = "Спасибо за отзыв! Мы учли ваше замечание.",
+):
     sm = get_sessionmaker()
     async with sm() as session:
         user = User(email=email, trial_ends_at=datetime.now(UTC) + timedelta(days=7))
         session.add(user)
+        await session.flush()
+        session.add(
+            Subscription(
+                user_id=user.id,
+                plan="trial",
+                status="active",
+                provider="manual",
+                current_period_end=user.trial_ends_at,
+            )
+        )
         await session.flush()
         shop = Shop(
             owner_id=user.id,
@@ -41,7 +58,7 @@ async def _seed(email: str, *, mode: str, automation_paused: bool = False, revie
         await session.flush()
         review = Review(
             shop_id=shop.id, wb_review_id=f"wb-{email}", state=review_state,
-            text="Всё хорошо", rating=5,
+            text="Всё хорошо", rating=5, generated_text=generated_text,
         )
         session.add(review)
         await session.commit()
@@ -94,3 +111,69 @@ async def test_paused_shop_not_processed(monkeypatch) -> None:
     )
     _, review_id = await _seed("paused-a@example.com", mode="auto", automation_paused=True)
     assert await process_generation_queue(max_items=5) == 0
+
+
+class FakePublisherClient:
+    def __init__(self) -> None:
+        self.closed = False
+        self.remote: dict[str, dict] = {}
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+    async def get_review(self, wb_review_id: str) -> dict:
+        return {"id": wb_review_id, "answer": self.remote.get(wb_review_id)}
+
+    async def post_answer(self, wb_review_id: str, text: str) -> None:
+        self.remote[wb_review_id] = {"text": text, "state": "published"}
+
+
+@pytest.mark.asyncio
+async def test_worker_publishes_approved_review(monkeypatch) -> None:
+    """P0-2: the worker must actually publish, not return 'claimed_no_client'."""
+    client = FakePublisherClient()
+    monkeypatch.setattr("wb_web.worker.build_publisher_for_shop", lambda shop: (client, client))
+    _, review_id = await _seed("pub-a@example.com", mode="auto", review_state="approved")
+
+    assert await publish_sweep() == "published"
+
+    sm = get_sessionmaker()
+    async with sm() as session:
+        review = (await session.execute(select(Review).where(Review.id == review_id))).scalar_one()
+        assert review.state == "published"
+        assert review.publication_marker == f"aim:{review.shop_id}:wb-pub-a@example.com"
+    assert client.closed is True
+
+
+@pytest.mark.asyncio
+async def test_worker_reclaims_stale_publishing_review(monkeypatch) -> None:
+    """P0-2: an ambiguous timeout must be reconciled, not wedged forever."""
+    client = FakePublisherClient()
+    monkeypatch.setattr("wb_web.worker.build_publisher_for_shop", lambda shop: (client, client))
+    _, review_id = await _seed("pub-b@example.com", mode="auto", review_state="publishing")
+    sm = get_sessionmaker()
+    async with sm() as session:
+        review = (await session.execute(select(Review).where(Review.id == review_id))).scalar_one()
+        review.claimed_at = datetime.now(UTC) - timedelta(minutes=10)
+        review.claim_expires_at = datetime.now(UTC) - timedelta(minutes=8)
+        await session.commit()
+
+    assert await publish_sweep() == "published"
+    async with sm() as session:
+        review = (await session.execute(select(Review).where(Review.id == review_id))).scalar_one()
+        assert review.state == "published"
+
+
+@pytest.mark.asyncio
+async def test_worker_kill_switch_blocks_publish(monkeypatch) -> None:
+    """P2-9: admin kill switch must halt auto-publishing too."""
+    client = FakePublisherClient()
+    monkeypatch.setattr("wb_web.worker.build_publisher_for_shop", lambda shop: (client, client))
+    _, review_id = await _seed(
+        "pub-c@example.com", mode="auto", automation_paused=True, review_state="approved"
+    )
+    assert await publish_sweep() == "skipped_inactive_shop"
+    async with get_sessionmaker()() as session:
+        review = (await session.execute(select(Review).where(Review.id == review_id))).scalar_one()
+        assert review.state == "approved"
+        assert review.claimed_at is None

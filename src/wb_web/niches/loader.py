@@ -8,6 +8,7 @@ is always available and used when a shop selects no niches.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import yaml
@@ -71,6 +72,7 @@ def load_pack(path: Path) -> NichePack:
     )
 
 
+@lru_cache(maxsize=4)
 def load_packs(directory: Path = PACKS_DIR) -> dict[str, NichePack]:
     packs: dict[str, NichePack] = {}
     for path in sorted(directory.glob("*.yaml")):

@@ -15,7 +15,12 @@ _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 def get_engine():
     global _engine
     if _engine is None:
-        _engine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
+        url = get_settings().database_url
+        options: dict = {"pool_pre_ping": True}
+        if url.startswith("postgresql"):
+            # P2-8: bound the pool and a single query's lifetime on the small VPS.
+            options.update(pool_size=5, max_overflow=5, connect_args={"command_timeout": 30})
+        _engine = create_async_engine(url, **options)
     return _engine
 
 

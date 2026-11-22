@@ -75,8 +75,8 @@ class Shop(Base):
     marketplace: Mapped[str] = mapped_column(String(8), default="wb")  # wb | ozon
     ozon_client_id: Mapped[str] = mapped_column(String(64), default="")  # Client-Id (semi-public)
     ozon_api_key_encrypted: Mapped[str] = mapped_column(Text, default="")  # Api-Key, Fernet
-    # BYOK AI configuration (api key stored as Fernet ciphertext, never returned by API)
-    ai_provider: Mapped[str] = mapped_column(String(32), default="openai")  # openai | openai_compatible | ollama
+    # AI configuration (legacy BYOK fields kept for rollback; tenants use managed only)
+    ai_provider: Mapped[str] = mapped_column(String(32), default="managed")  # managed | openai | openai_compatible | ollama
     ai_model: Mapped[str] = mapped_column(String(120), default="")
     ai_api_key_encrypted: Mapped[str] = mapped_column(Text, default="")
     ai_base_url: Mapped[str | None] = mapped_column(String(300))
@@ -130,6 +130,7 @@ class Review(Base):
     product_name: Mapped[str | None] = mapped_column(String(300))
     product_category: Mapped[str | None] = mapped_column(String(200))
     generated_text: Mapped[str | None] = mapped_column(Text)
+    ai_raw_text: Mapped[str | None] = mapped_column(Text)  # before any human edit — zero-edit metric
     review_meta: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     created_at_wb: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ai_model: Mapped[str | None] = mapped_column(String(120))

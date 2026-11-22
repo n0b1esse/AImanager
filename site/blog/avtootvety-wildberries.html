@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Как автоматизировать ответы на отзывы Wildberries без риска для карточки: официальный API, свой ИИ, границы утверждений, автопилот и апрув.">
+<meta name="description" content="Как автоматизировать ответы на отзывы Wildberries без риска для карточки: официальный API, AI внутри, границы утверждений, автопилот и апрув.">
 <link rel="canonical" href="https://avto-otvetchik.com/blog/avtootvety-wildberries">
 <title>Как автоматизировать ответы на отзывы Wildberries — Авто-ответчик</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2314b8a6'/><text x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'>A</text></svg>">
@@ -33,7 +33,7 @@
   <ul><li>Покупатели распознают одинаковые формулировки мгновенно — доверие падает.</li><li>Шаблон не отвечает на конкретную проблему — «спасибо за отзыв» под жалобой выглядит издевательством.</li><li>Запрещённые ответы (компенсации, «гарантированно подойдёт») получают негативные реакции и могут уйти в модерацию WB как некачественные.</li></ul>
 
   <h2>Как это работает у нас</h2>
-  <ol><li>Сервис забирает новые отзывы через официальный API WB.</li><li>Ваш ИИ (OpenAI / совместимый endpoint / локальная Ollama) пишет ответ по жёсткому каркасу: фактура ниши → контекст отзыва → границы утверждений.</li><li>Ответ приходит вам в очередь — вы одобряете или правите. Полный автопилот включаете отдельно на каждый кабинет.</li><li>Публикуем через официальный метод ответа; после неоднозначного сбоя перепроверяем статус — дублей не будет.</li></ol>
+  <ol><li>Сервис забирает новые отзывы через официальный API WB.</li><li>Наша управляемая модель (OpenAI-совместимый провайдер с резервным каналом) пишет ответ по жёсткому каркасу: фактура ниши → контекст отзыва → границы утверждений.</li><li>Ответ приходит вам в очередь — вы одобряете или правите. Полный автопилот включаете отдельно на каждый кабинет.</li><li>Публикуем через официальный метод ответа; после неоднозначного сбоя перепроверяем статус — дублей не будет.</li></ol>
 
   <h2>Безопасность публикации</h2>
   <p>Ответа с обещаниями возврата/компенсации, названия обмана или ИИ, пустой текст или текст длиннее 5000 символов наш quality-gate не пропустит. «Брак», «отравление», «суд» — всегда живой человек.</p>
@@ -43,7 +43,7 @@
 
   <div class="cta-band"><h2>Попробуйте на своих отзывах</h2><p class="muted">7 дней триала. Свой ИИ-ключ. Отписка в любой момент.</p><a class="btn btn-primary" href="/wildberries">Подключить кабинет WB →</a></div>
 </div></section>
-<footer class="footer"><div class="wrap footer-inner"><div class="muted small"><a href="/wildberries">Wildberries</a> · <a href="/ozon">Ozon</a> · <a href="/niche">Ниши</a> · <a href="/pricing">Тарифы</a> · <a href="/blog/ozon-otzyvy-api">API Ozon для отзывов →</a></div><div class="muted small"><p>hi@avto-otvetchik.com</p></div></div></footer>
+<footer class="footer"><div class="wrap footer-inner"><p class="muted small" style="margin-bottom:6px"><a href="/offer">Оферта</a> · <a href="/privacy">Конфиденциальность</a></p><div class="muted small"><a href="/wildberries">Wildberries</a> · <a href="/ozon">Ozon</a> · <a href="/niche">Ниши</a> · <a href="/pricing">Тарифы</a> · <a href="/blog/ozon-otzyvy-api">API Ozon для отзывов →</a></div><div class="muted small"><p>hi@avto-otvetchik.com</p></div></div></footer>
 <script>
 (function(){
   var btn=document.getElementById('hamburger'), panel=document.getElementById('navpanel');

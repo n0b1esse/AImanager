@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -16,6 +17,7 @@ from wb_web import __version__
 from wb_web.admin.routes import router as admin_router
 from wb_web.auth.routes import router as auth_router
 from wb_web.core.config import get_settings
+from wb_web.core.http import close_http_client
 from wb_web.core.logging import configure_logging
 from wb_web.db.base import get_engine
 from wb_web.reviews.routes import router as reviews_router
@@ -32,9 +34,14 @@ def create_app() -> FastAPI:
     if settings.sentry_dsn:
         import sentry_sdk
 
-        sentry_sdk.init(dsn=settings.sentry_dsn, send_default_pii=False, traces_sample_rate=0.0)
+        sentry_sdk.init(dsn=settings.sentry_dsn, send_default_pii=False, traces_sample_rate=0.1)
 
-    app = FastAPI(title="WB Review AI", version=__version__)
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        await close_http_client()
+
+    app = FastAPI(title="WB Review AI", version=__version__, lifespan=lifespan)
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(shops_router)

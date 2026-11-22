@@ -51,9 +51,8 @@ jobs:
       PRICE_STARTER: ${{ secrets.PRICE_STARTER }}
       PRICE_PRO: ${{ secrets.PRICE_PRO }}
       PRICE_BUSINESS: ${{ secrets.PRICE_BUSINESS }}
-      # TEMPORARY: direct sign-in until SMTP/mailboxes are live.
-      # Set DIRECT_LOGIN=false in secrets to restore magic-link emails.
-      DIRECT_LOGIN: ${{ secrets.DIRECT_LOGIN || 'true' }}
+      # Direct sign-in is forbidden in production (P0-1). Kept only as an explicit opt-in for local dev.
+      DIRECT_LOGIN: ${{ secrets.DIRECT_LOGIN || 'false' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +69,9 @@ jobs:
           [ -n "$FERNET_KEY" ] || { echo "::error::FERNET_KEY not set"; exit 1; }
           [ -n "$SESSION_SECRET" ] || { echo "::error::SESSION_SECRET not set"; exit 1; }
           [ -n "$POSTGRES_PASSWORD" ] || { echo "::error::POSTGRES_PASSWORD not set"; exit 1; }
+          [ "${DIRECT_LOGIN:-false}" != "true" ] || { echo "::error::DIRECT_LOGIN=true forbidden in production (P0-1)"; exit 1; }
+          [ -n "$SMTP_HOST" ] || { echo "::error::SMTP_HOST not set — magic-link email cannot work"; exit 1; }
+          [ -n "$OWNER_EMAILS" ] || { echo "::error::OWNER_EMAILS not set"; exit 1; }
 
       - name: Build .env
         if: steps.check.outputs.skip != 'true'
@@ -95,7 +97,7 @@ jobs:
               "PRICE_STARTER": "0",
               "PRICE_PRO": "0",
               "PRICE_BUSINESS": "0",
-              "DIRECT_LOGIN": "true",  # temporary: remove when SMTP is live
+              "DIRECT_LOGIN": "false",  # P0-1: production must use magic-link email
           }
           lines = [f"{k}={os.environ.get(k) or defaults.get(k, '')}" for k in keys]
           Path(".env.generated").write_text("\n".join(lines) + "\n", encoding="utf-8")

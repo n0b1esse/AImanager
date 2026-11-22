@@ -10,6 +10,7 @@ from sqlalchemy import select
 from wb_web.ai.generate import AIRequestError, DailyLimitExceeded, generate_for_review
 from wb_web.auth.deps import CurrentShop, SessionDep
 from wb_web.billing.access import ActiveAccess
+from wb_web.core.events import track, zero_edit_meta
 from wb_web.db.models import Review, Shop
 from wb_web.queue import publish_review
 from wb_web.wb.adapter import WBReviewsAdapter
@@ -106,11 +107,18 @@ async def approve_reply(shop: CurrentShop, review_id: int, session: SessionDep, 
     review.state = "approved"
     review.error = None
     await session.commit()
+    await track(
+        session,
+        event="review.approved",
+        user_id=shop.owner_id,
+        shop_id=shop.id,
+        meta=zero_edit_meta(review.ai_raw_text, review.generated_text),
+    )
     return {"ok": True, "state": review.state}
 
 
 @router.post("/{review_id}/skip")
-async def skip_reply(shop: CurrentShop, review_id: int, session: SessionDep) -> dict:
+async def skip_reply(shop: CurrentShop, review_id: int, session: SessionDep, _access: ActiveAccess) -> dict:
     review = await _get_review(session, shop, review_id)
     if review.state not in ("new", "generated", "approved", "failed"):
         raise HTTPException(status_code=409, detail=f"cannot skip review in state '{review.state}'")
@@ -145,4 +153,12 @@ async def publish_reply(shop: CurrentShop, review_id: int, session: SessionDep, 
         raise HTTPException(status_code=502, detail=f"Marketplace API request failed: {exc.__class__.__name__}") from exc
     finally:
         await client.aclose()
+    if result.outcome in ("published", "remote_already_answered"):
+        await track(
+            session,
+            event="review.published",
+            user_id=shop.owner_id,
+            shop_id=shop.id,
+            meta=zero_edit_meta(review.ai_raw_text, review.generated_text),
+        )
     return {"ok": True, "outcome": result.outcome, "state": review.state}

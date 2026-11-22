@@ -28,6 +28,19 @@ async def client_stats(session: AsyncSession, user_id: int) -> dict:
     published_7d = await _count_events(session, user_id=user_id, event="review.published", since=now - timedelta(days=7))
     published_30d = await _count_events(session, user_id=user_id, event="review.published", since=now - timedelta(days=30))
     approval_rate = (approved_30d / generated_30d) if generated_30d else 0.0
+    # North Star: share of published replies the seller left completely untouched.
+    metas = (
+        await session.execute(
+            select(ProductEvent.event_meta).where(
+                ProductEvent.event == "review.published",
+                ProductEvent.user_id == user_id,
+                ProductEvent.created_at >= now - timedelta(days=30),
+            )
+        )
+    ).scalars().all()
+    measurable = [m for m in metas if isinstance(m, dict) and "zero_edit" in m]
+    zero_edit_30d = sum(1 for m in measurable if m.get("zero_edit") is True)
+    zero_edit_rate = (zero_edit_30d / len(measurable)) if measurable else None
     return {
         "generated_30d": generated_30d,
         "approved_30d": approved_30d,
@@ -35,7 +48,10 @@ async def client_stats(session: AsyncSession, user_id: int) -> dict:
         "published_7d": published_7d,
         "published_30d": published_30d,
         "approval_rate": approval_rate,
-        # 5 minutes of manager time per answer, saved
+        "zero_edit_30d": zero_edit_30d,
+        "zero_edit_measurable_30d": len(measurable),
+        "zero_edit_rate": zero_edit_rate,
+        # Legacy estimate kept for compatibility; not a measured value.
         "hours_saved_30d": round(published_30d * 5 / 60, 1),
     }
 
