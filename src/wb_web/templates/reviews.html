@@ -25,6 +25,10 @@
   </div>
 </form>
 
+<div class="muted small" style="margin-bottom:8px">
+  Совет: на телефоне нажимайте «Сгенерировать» → поправьте текст → «Одобрить» → «Опубликовать в WB». Дубли публикации невозможны.
+</div>
+
 {% if not reviews %}
   <div class="panel muted">Ничего не найдено. Подключите магазин и нажмите «Синхронизировать» на странице магазинов.</div>
 {% endif %}
@@ -54,7 +58,7 @@
   </form>
   {% endif %}
 
-  <div class="row" style="margin-top:10px">
+  <div class="row actions" style="margin-top:10px">
     {% if item.state == "new" %}
       <form method="post" action="/app/shops/{{ item.shop_id }}/reviews/{{ item.id }}/generate"><button class="btn primary small" type="submit" {% if not access.allowed %}disabled{% endif %}>Сгенерировать</button></form>
     {% elif item.state == "generated" %}

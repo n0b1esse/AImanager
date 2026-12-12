@@ -57,9 +57,9 @@
     <input type="text" id="ozon_api_key" name="ozon_api_key" placeholder="xxxxxxxxxxxx" autocomplete="off">
 
     <label>Ниши (необязательно, можно пропустить — будет универсальный пак)</label>
-    <div class="row">
+    <div class="row niches">
       {% for nid, pack in niches.items() %}
-      <label class="row small" style="color:var(--muted);gap:6px;margin:4px 0"><input type="checkbox" name="niche_ids" value="{{ nid }}" style="width:auto;margin:0"> {{ pack.name }}</label>
+      <label class="row small" style="color:var(--muted);gap:6px;margin:4px 0;align-items:center"><input type="checkbox" name="niche_ids" value="{{ nid }}" style="width:auto;margin:0"> {{ pack.name }}</label>
       {% endfor %}
     </div>
 
