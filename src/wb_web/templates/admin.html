@@ -234,7 +234,7 @@
   async function doLoad(auto){
     const base_url=urlInput.value.trim();
     const api_key=keyInput.value.trim();
-    if(!base_url){ if(!auto) statusEl.textContent='Выбери пресет или укажи Base URL'; return; else return; }
+    if(!base_url){ if(!auto) statusEl.textContent='Выбери пресет или укажи Base URL'; return; }
     if(!api_key){ if(auto) return; if(!confirm('Без API-ключа провайдер может не вернуть список. Продолжить?')) return; }
     btn.disabled=true; statusEl.textContent='Загрузка…'; picker.style.display='none';
     try{
