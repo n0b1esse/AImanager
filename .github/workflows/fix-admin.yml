@@ -1,0 +1,43 @@
+name: Fix admin 2FA and DB
+on: workflow_dispatch
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fix via SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST_VPS }}
+          SSH_USER: ${{ secrets.SSH_USER_VPS }}
+          SSH_PORT: ${{ secrets.SSH_PORT_VPS }}
+          SSH_KEY: ${{ secrets.SSH_KEY_VPS }}
+        run: |
+          set -e
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/vps_key
+          chmod 600 ~/.ssh/vps_key
+          ssh -i ~/.ssh/vps_key -o StrictHostKeyChecking=accept-new -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" bash -s <<'REMOTE'
+          set -e
+          cd /opt/avto-otvetchik
+          echo "=== alembic current (before) ==="
+          docker compose -f docker-compose.prod.yml exec -T app alembic current || true
+          echo "=== alembic history ==="
+          docker compose -f docker-compose.prod.yml exec -T app alembic history 2>&1 | tail -n 20 || true
+          echo "=== upgrade head ==="
+          docker compose -f docker-compose.prod.yml exec -T app alembic upgrade head
+          echo "=== alembic current (after) ==="
+          docker compose -f docker-compose.prod.yml exec -T app alembic current
+          echo "=== check column ==="
+          docker compose -f docker-compose.prod.yml exec -T db psql -U wbweb -d wbweb -c "\d reviews" | grep ai_raw || true
+          echo "=== reset admin_users (FERNET rotated) ==="
+          docker compose -f docker-compose.prod.yml exec -T db psql -U wbweb -d wbweb -c "DELETE FROM admin_users;"
+          echo "deleted admin_users"
+          echo "=== restart worker and app ==="
+          docker compose -f docker-compose.prod.yml restart app worker
+          sleep 5
+          echo "=== ps ==="
+          docker compose -f docker-compose.prod.yml ps
+          echo "=== logs app tail 30 ==="
+          docker compose -f docker-compose.prod.yml logs --tail 30 app 2>&1
+          echo "=== logs worker tail 30 ==="
+          docker compose -f docker-compose.prod.yml logs --tail 30 worker 2>&1
+          REMOTE
