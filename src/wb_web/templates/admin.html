@@ -148,7 +148,7 @@
 
   <h4 style="margin-top:18px">Добавить провайдера — 2 поля</h4>
   <p class="muted small" style="margin:4px 0 12px">Вставьте <b>Base URL</b> и <b>API-ключ</b> → нажмите «Загрузить» — модели подтянутся сами из API. Название подставится автоматически.</p>
-  <form method="post" action="/app/admin/llm/add" id="llm-add-form">
+  <form method="post" action="/app/admin/llm/add" id="llm-add-form" novalidate>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px">
       <button type="button" class="preset-tile active" data-url="https://openrouter.ai/api/v1" data-label="OpenRouter" style="padding:10px;border-radius:10px;border:2px solid var(--brand);background:rgba(20,184,166,.10);cursor:pointer;text-align:center">
         <span style="font-weight:700;font-size:13px">OpenRouter</span><br><span class="muted small" style="font-size:11px">openrouter.ai</span>
@@ -161,15 +161,15 @@
       </button>
     </div>
     <label for="llm_url">Base URL *</label>
-    <input id="llm_url" type="text" name="base_url" placeholder="https://openrouter.ai/api/v1" maxlength="300" required value="https://openrouter.ai/api/v1">
+    <input id="llm_url" type="text" name="base_url" placeholder="https://openrouter.ai/api/v1" maxlength="300" value="https://openrouter.ai/api/v1">
     <label for="llm_key">API-ключ * <span class="muted">(хранится зашифрованным)</span></label>
     <div style="display:flex;gap:8px;align-items:center">
       <input id="llm_key" type="password" name="api_key" autocomplete="new-password" placeholder="sk-or-… / z.ai key" style="flex:1">
       <button type="button" class="btn small primary" id="llm-load-models" style="white-space:nowrap;min-height:44px">↻ Загрузить модели</button>
     </div>
     <span id="llm-load-status" class="muted small" style="display:block;margin-top:6px;min-height:16px"></span>
-    <label for="llm_models">Модели * <span class="muted">— подтянутся из API или впиши вручную</span></label>
-    <input id="llm_models" type="text" name="models" placeholder="нажми «Загрузить» или введи вручную" maxlength="1000" required>
+    <label for="llm_models">Модели <span class="muted">— нажми «Загрузить» или впиши вручную (если пусто — попробуем подтянуть при сохранении)</span></label>
+    <input id="llm_models" type="text" name="models" placeholder="нажми «Загрузить» или введи вручную" maxlength="1000">
     <div id="llm-picker" style="display:none;margin-top:10px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);padding:12px">
       <div class="row" style="margin-bottom:8px"><input type="text" id="llm-filter" placeholder="Фильтр по имени модели…" style="flex:1"><span id="llm-picker-count" class="muted small"></span></div>
       <div id="llm-picker-list" style="max-height:240px;overflow:auto;display:grid;gap:6px"></div>
@@ -259,6 +259,26 @@
   urlInput.addEventListener('input', scheduleAuto);
   // also support Enter in models input to sync picker if manually edited
   modelsInput.addEventListener('change', ()=>{ if(picker.style.display!=='none') render(); });
+  // submit: allow empty models (backend will auto-pull), validate base_url
+  const form=document.getElementById('llm-add-form');
+  if(form){
+    form.addEventListener('submit', (e)=>{
+      const base_url=urlInput.value.trim();
+      if(!base_url || !base_url.startsWith('http')){
+        e.preventDefault();
+        statusEl.textContent='Укажи корректный Base URL (https://…) — выбери пресет или введи свой';
+        statusEl.style.color='#ffb3b3';
+        urlInput.focus();
+        return false;
+      }
+      if(!modelsInput.value.trim()){
+        statusEl.textContent='Модели пустые — попробуем подтянуть из API при сохранении…';
+        statusEl.style.color='var(--muted)';
+      }
+      const submitBtn=form.querySelector('button[type="submit"]');
+      if(submitBtn){ submitBtn.disabled=true; submitBtn.textContent='Добавляем…'; }
+    });
+  }
 })();
 </script>
 <script>
