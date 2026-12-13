@@ -120,8 +120,6 @@ async def resolve_access(user: User, session: AsyncSession) -> AccessContext:
         ).scalar_one_or_none()
         if exempt:
             # Return a synthetic active context — no paywall, even if trial expired
-            from datetime import UTC  # local to avoid circular
-
             subscription = (
                 await session.execute(select(Subscription).where(Subscription.user_id == user.id))
             ).scalar_one_or_none()
