@@ -1,0 +1,31 @@
+name: Diag logs
+on: workflow_dispatch
+jobs:
+  logs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch app logs
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST_VPS }}
+          SSH_USER: ${{ secrets.SSH_USER_VPS }}
+          SSH_PORT: ${{ secrets.SSH_PORT_VPS }}
+          SSH_KEY: ${{ secrets.SSH_KEY_VPS }}
+        run: |
+          set -e
+          mkdir -p ~/.ssh
+          echo "$SSH_KEY" > ~/.ssh/vps_key
+          chmod 600 ~/.ssh/vps_key
+          ssh -i ~/.ssh/vps_key -o StrictHostKeyChecking=accept-new -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" bash -s <<'REMOTE'
+          set -e
+          cd /opt/avto-otvetchik
+          echo "=== .env (masked) ==="
+          grep -E "^(APP_ENV|DIRECT_LOGIN|MAIL_FROM|OWNER_EMAILS|SMTP_HOST|PUBLIC_BASE_URL)" .env | sed 's/=.*/=***/' || true
+          echo "=== docker ps ==="
+          docker compose -f docker-compose.prod.yml ps || docker ps
+          echo "=== app logs tail 200 ==="
+          docker compose -f docker-compose.prod.yml logs --tail 200 app 2>&1 || docker logs avto-otvetchik-app-1 --tail 200 2>&1
+          echo "=== worker logs tail 50 ==="
+          docker compose -f docker-compose.prod.yml logs --tail 50 worker 2>&1 | head -n 100 || true
+          echo "=== request test 2fa ==="
+          curl -s -i https://avto-otvetchik.com/app/admin/2fa || true
+          REMOTE
