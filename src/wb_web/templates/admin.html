@@ -44,6 +44,38 @@
             <input type="hidden" name="active" value="{{ 'false' if row.is_active else 'true' }}">
             <button class="btn small {{ 'danger' if row.is_active else '' }}" type="submit">{{ 'Деактивировать' if row.is_active else 'Включить' }}</button>
           </form>
+          <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border)">
+            <div class="small muted" style="margin-bottom:4px">Админ-роль:
+              {% if row.admin_role %}<span class="badge" style="background:rgba(20,184,166,.15);border-color:rgba(20,184,166,.4)">{{ row.admin_role }}</span>{% if row.is_env_owner %} <span class="badge">env owner</span>{% endif %}{% else %}<span class="muted">нет</span>{% endif %}
+            </div>
+            {% if not row.is_env_owner %}
+              {% if not row.admin_role %}
+                <div class="row" style="gap:6px">
+                  <form method="post" action="/app/admin/users/{{ row.id }}/role" onsubmit="return confirm('Назначить {{ row.email }} как SUPPORT (только просмотр админки, нужен 2FA)?')">
+                    <input type="hidden" name="role" value="support"><input type="hidden" name="confirm" value="confirm">
+                    <button class="btn small ghost" type="submit">Сделать support</button>
+                  </form>
+                  <form method="post" action="/app/admin/users/{{ row.id }}/role" onsubmit="return confirm('Назначить {{ row.email }} как OWNER (полный доступ к админке, включая LLM и биллинг)? Подтвердите!')">
+                    <input type="hidden" name="role" value="owner"><input type="hidden" name="confirm" value="confirm">
+                    <button class="btn small" style="background:rgba(20,184,166,.18)" type="submit">Сделать owner</button>
+                  </form>
+                </div>
+              {% else %}
+                <form method="post" action="/app/admin/users/{{ row.id }}/role" onsubmit="return confirm('Снять админ-права у {{ row.email }} ({{ row.admin_role }})? Пользователь потеряет доступ к /app/admin.')">
+                  <input type="hidden" name="role" value="none"><input type="hidden" name="confirm" value="confirm">
+                  <button class="btn small danger" type="submit">Снять админа</button>
+                </form>
+                {% if row.admin_role == 'support' %}
+                  <form method="post" action="/app/admin/users/{{ row.id }}/role" style="margin-top:4px" onsubmit="return confirm('Повысить {{ row.email }} до OWNER?')">
+                    <input type="hidden" name="role" value="owner"><input type="hidden" name="confirm" value="confirm">
+                    <button class="btn small ghost" type="submit">Повысить до owner</button>
+                  </form>
+                {% endif %}
+              {% endif %}
+            {% else %}
+              <span class="muted small">Владелец из OWNER_EMAILS — меняется только в GitHub Secrets</span>
+            {% endif %}
+          </div>
           {% else %}
           <span class="muted small">read-only</span>
           {% endif %}
@@ -77,12 +109,20 @@
           </form>
           <details style="margin-top:6px">
             <summary class="small">Изменить</summary>
-            <form method="post" action="/app/admin/llm/{{ p.id }}/edit" style="margin-top:8px">
+            <form method="post" action="/app/admin/llm/{{ p.id }}/edit" style="margin-top:8px" class="llm-edit-form">
               <input type="text" name="label" value="{{ p.label }}" maxlength="80" aria-label="Название">
-              <input type="text" name="base_url" value="{{ p.base_url }}" maxlength="300" aria-label="Base URL" style="margin-top:6px">
-              <input type="text" name="models" value="{{ p.models }}" maxlength="500" aria-label="Модели через запятую" style="margin-top:6px">
+              <input type="text" name="base_url" value="{{ p.base_url }}" maxlength="300" aria-label="Base URL" style="margin-top:6px" class="edit-base-url">
+              <input type="text" name="models" value="{{ p.models }}" maxlength="1000" aria-label="Модели через запятую" style="margin-top:6px" class="edit-models">
+              <div class="row" style="margin-top:6px;gap:6px">
+                <button type="button" class="btn small ghost llm-edit-load">Загрузить модели</button>
+                <span class="muted small edit-load-status"></span>
+              </div>
+              <div class="llm-edit-picker" style="display:none;margin-top:8px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);padding:10px">
+                <input type="text" class="edit-filter" placeholder="Фильтр…" style="margin-bottom:6px">
+                <div class="edit-picker-list" style="max-height:180px;overflow:auto;display:grid;gap:4px"></div>
+              </div>
               <input type="number" name="priority" value="{{ p.priority }}" aria-label="Приоритет" style="margin-top:6px">
-              <input type="password" name="api_key" placeholder="Новый ключ или пусто — оставить" style="margin-top:6px">
+              <input type="password" name="api_key" placeholder="Новый ключ (пусто — оставить)" style="margin-top:6px" class="edit-api-key">
               <button class="btn small primary" type="submit" style="margin-top:8px">Сохранить</button>
             </form>
           </details>
@@ -96,20 +136,127 @@
   {% endif %}
 
   <h4 style="margin-top:18px">Добавить провайдера</h4>
-  <form method="post" action="/app/admin/llm/add">
+  <form method="post" action="/app/admin/llm/add" id="llm-add-form">
     <div class="grid cols-2">
       <div><label for="llm_label">Название</label><input id="llm_label" type="text" name="label" placeholder="OpenRouter / Z.ai" maxlength="80" required></div>
       <div><label for="llm_priority">Приоритет (меньше — раньше)</label><input id="llm_priority" type="number" name="priority" value="0"></div>
     </div>
     <label for="llm_url">Base URL</label>
     <input id="llm_url" type="text" name="base_url" placeholder="https://openrouter.ai/api/v1" maxlength="300" required>
-    <label for="llm_models">Модели через запятую (по порядку)</label>
-    <input id="llm_models" type="text" name="models" placeholder="qwen/qwen3-next-80b-a3b-instruct:free, openrouter/free" maxlength="500" required>
     <label for="llm_key">API-ключ <span class="muted">(хранится зашифрованным)</span></label>
     <input id="llm_key" type="password" name="api_key" autocomplete="new-password" placeholder="sk-or-…">
+    <div class="row" style="margin-top:10px;align-items:center">
+      <button type="button" class="btn small ghost" id="llm-load-models" style="min-height:36px">Загрузить модели из API</button>
+      <span id="llm-load-status" class="muted small" style="margin-left:8px"></span>
+    </div>
+    <label for="llm_models">Модели через запятую (по порядку) <span class="muted">— или выбери из списка ниже</span></label>
+    <input id="llm_models" type="text" name="models" placeholder="qwen/qwen3-next-80b-a3b-instruct:free, openrouter/free" maxlength="1000" required>
+    <div id="llm-picker" style="display:none;margin-top:10px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);padding:12px">
+      <div class="row" style="margin-bottom:8px"><input type="text" id="llm-filter" placeholder="Фильтр по имени модели…" style="flex:1"><span id="llm-picker-count" class="muted small"></span></div>
+      <div id="llm-picker-list" style="max-height:240px;overflow:auto;display:grid;gap:6px"></div>
+      <div class="row" style="margin-top:8px"><button type="button" class="btn small" id="llm-select-all">Выбрать все видимые</button><button type="button" class="btn small ghost" id="llm-clear-all">Очистить</button></div>
+    </div>
     <div class="form-foot"><button class="btn primary" type="submit">Добавить провайдера</button></div>
   </form>
 </div>
+<script>
+(function(){
+  const urlInput=document.getElementById('llm_url');
+  const keyInput=document.getElementById('llm_key');
+  const modelsInput=document.getElementById('llm_models');
+  const btn=document.getElementById('llm-load-models');
+  const statusEl=document.getElementById('llm-load-status');
+  const picker=document.getElementById('llm-picker');
+  const listEl=document.getElementById('llm-picker-list');
+  const filterEl=document.getElementById('llm-filter');
+  const countEl=document.getElementById('llm-picker-count');
+  if(!btn||!urlInput||!keyInput||!modelsInput) return;
+  let allModels=[];
+  function syncInput(){ modelsInput.value = Array.from(listEl.querySelectorAll('input[type=checkbox]:checked')).map(cb=>cb.value).join(', '); }
+  function render(){
+    const q=(filterEl.value||'').toLowerCase();
+    const visible=allModels.filter(m=>m.toLowerCase().includes(q));
+    listEl.innerHTML='';
+    visible.forEach(m=>{
+      const isChecked=modelsInput.value.split(',').map(s=>s.trim()).includes(m);
+      const label=document.createElement('label');
+      label.style.cssText='display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer';
+      label.innerHTML='<input type="checkbox" value="'+m.replace(/"/g,'&quot;')+'" '+(isChecked?'checked':'')+'> <span class="mono small" style="word-break:break-all">'+m+'</span>';
+      label.querySelector('input').addEventListener('change', syncInput);
+      listEl.appendChild(label);
+    });
+    countEl.textContent=visible.length+' / '+allModels.length;
+  }
+  filterEl&&filterEl.addEventListener('input', render);
+  document.getElementById('llm-select-all').addEventListener('click', ()=>{ listEl.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.checked=true); syncInput(); });
+  document.getElementById('llm-clear-all').addEventListener('click', ()=>{ listEl.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.checked=false); syncInput(); });
+  btn.addEventListener('click', async ()=>{
+    const base_url=urlInput.value.trim();
+    const api_key=keyInput.value.trim();
+    if(!base_url){ statusEl.textContent='Укажи Base URL'; return; }
+    if(!api_key){ if(!confirm('Без API-ключа провайдер может не вернуть список. Продолжить?')) return; }
+    btn.disabled=true; statusEl.textContent='Загрузка…'; picker.style.display='none';
+    try{
+      const r=await fetch('/app/admin/llm/models', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({base_url, api_key}), credentials:'same-origin'});
+      const j=await r.json();
+      if(!r.ok) throw new Error(j.detail||('HTTP '+r.status));
+      allModels=j.models||[];
+      statusEl.textContent='Найдено: '+allModels.length;
+      picker.style.display='block';
+      render();
+    }catch(e){ statusEl.textContent='Ошибка: '+(e.message||e); } finally { btn.disabled=false; }
+  });
+  // also support Enter in models input to sync picker if manually edited
+  modelsInput.addEventListener('change', ()=>{ if(picker.style.display!=='none') render(); });
+})();
+</script>
+<script>
+(function(){
+  document.querySelectorAll('.llm-edit-form').forEach(form=>{
+    const baseInput=form.querySelector('.edit-base-url');
+    const keyInput=form.querySelector('.edit-api-key');
+    const modelsInput=form.querySelector('.edit-models');
+    const btn=form.querySelector('.llm-edit-load');
+    const statusEl=form.querySelector('.edit-load-status');
+    const picker=form.querySelector('.llm-edit-picker');
+    const filterEl=form.querySelector('.edit-filter');
+    const listEl=form.querySelector('.edit-picker-list');
+    if(!btn||!baseInput||!modelsInput) return;
+    let allModels=[];
+    function syncInput(){ modelsInput.value = Array.from(listEl.querySelectorAll('input[type=checkbox]:checked')).map(cb=>cb.value).join(', '); }
+    function render(){
+      const q=(filterEl.value||'').toLowerCase();
+      const visible=allModels.filter(m=>m.toLowerCase().includes(q));
+      listEl.innerHTML='';
+      visible.forEach(m=>{
+        const isChecked=modelsInput.value.split(',').map(s=>s.trim()).includes(m);
+        const label=document.createElement('label');
+        label.style.cssText='display:flex;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;cursor:pointer';
+        label.innerHTML='<input type="checkbox" value="'+m.replace(/"/g,'&quot;')+'" '+(isChecked?'checked':'')+'> <span class="mono small" style="word-break:break-all">'+m+'</span>';
+        label.querySelector('input').addEventListener('change', syncInput);
+        listEl.appendChild(label);
+      });
+    }
+    if(filterEl) filterEl.addEventListener('input', render);
+    btn.addEventListener('click', async ()=>{
+      const base_url=baseInput.value.trim();
+      const api_key=keyInput.value.trim();
+      if(!base_url){ statusEl.textContent='Укажи Base URL'; return; }
+      if(!api_key){ if(!confirm('Без нового API-ключа список может быть неточным (используется старый ключ с сервера, если не менять). Продолжить?')) return; }
+      btn.disabled=true; statusEl.textContent='Загрузка…'; picker.style.display='none';
+      try{
+        const r=await fetch('/app/admin/llm/models', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({base_url, api_key}), credentials:'same-origin'});
+        const j=await r.json();
+        if(!r.ok) throw new Error(j.detail||('HTTP '+r.status));
+        allModels=j.models||[];
+        statusEl.textContent='Найдено: '+allModels.length;
+        picker.style.display='block';
+        render();
+      }catch(e){ statusEl.textContent='Ошибка: '+(e.message||e); } finally { btn.disabled=false; }
+    });
+  });
+})();
+</script>
 
 <div class="panel">
   <h3>Последние действия</h3>

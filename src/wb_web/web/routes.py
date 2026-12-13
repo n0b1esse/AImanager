@@ -15,8 +15,9 @@ from urllib.parse import quote
 import qrcode
 import qrcode.image.svg
 from fastapi import APIRouter, Depends, Form, Query, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +28,7 @@ from wb_web.admin.deps import (
     ADMIN_2FA_COOKIE,
     ADMIN_2FA_TTL_SECONDS,
     admin_2fa_cookie_valid,
+    get_admin_role,
     get_or_create_admin_user,
     owner_emails,
     role_for_email,
@@ -39,10 +41,11 @@ from wb_web.billing.activate import activate_subscription
 from wb_web.billing.plans import PLANS, get_plan, max_shops_for, normalize_plan
 from wb_web.core.config import get_settings
 from wb_web.core.events import track, zero_edit_meta
+from wb_web.core.http import get_http_client
 from wb_web.core.security import SecretEncryptor, mask_secret
 from wb_web.core.session import SESSION_COOKIE, SESSION_TTL_SECONDS, sign_session
 from wb_web.db.base import get_session
-from wb_web.db.models import AdminAuditLog, LLMProvider, Review, Shop, Subscription, User
+from wb_web.db.models import AdminAuditLog, AdminUser, LLMProvider, Review, Shop, Subscription, User
 from wb_web.niches import load_packs
 from wb_web.queue import publish_review
 from wb_web.queue.factory import build_publisher_for_shop
@@ -50,6 +53,11 @@ from wb_web.stats import admin_sales, client_stats
 from wb_web.wb.sync import sync_shop_reviews, verify_shop_connection
 
 logger = logging.getLogger("wb_web.web")
+
+
+class LLMModelsPreviewBody(BaseModel):
+    base_url: str = ""
+    api_key: str = ""
 
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -104,11 +112,15 @@ async def _web_user(request: Request, session: SessionDep) -> User:
 async def _ctx(request: Request, session: SessionDep, **kwargs):
     user = await _web_user(request, session)
     access = await resolve_access(user, session)
+    # Effective role includes DB-assigned admins (UI), not only env
+    eff_role = await get_admin_role(session, user.email)
     return user, access, {
         "user": user,
         "access": access,
-        "is_owner": user.email.lower() in owner_emails(),
-        "is_admin": role_for_email(user.email) is not None,
+        "is_owner": eff_role == "owner",
+        "is_admin": eff_role is not None,
+        "admin_role": eff_role,
+        "is_owner_env": user.email.lower() in owner_emails(),
         "flash": request.query_params.get("msg"),
         "flash_kind": request.query_params.get("kind", "ok"),
         "version": __version__,
@@ -761,6 +773,17 @@ async def admin_page(request: Request, session: SessionDep):
             await session.execute(select(Subscription).where(Subscription.user_id.in_([u.id for u in users])))
         ).scalars()
     }
+    # Admin roles for each user (env + DB)
+    admin_map = {
+        r.email: r.role
+        for r in (await session.execute(select(AdminUser).where(AdminUser.email.in_([u.email.lower() for u in users])))).scalars().all()
+    }
+    # Also include env roles for those not yet in DB
+    for u in users:
+        if u.email.lower() not in admin_map:
+            env_r = role_for_email(u.email)
+            if env_r:
+                admin_map[u.email.lower()] = env_r
     rows = []
     for u in users:
         s = subs.get(u.id)
@@ -769,6 +792,8 @@ async def admin_page(request: Request, session: SessionDep):
                 "id": u.id,
                 "email": u.email,
                 "is_active": u.is_active,
+                "admin_role": admin_map.get(u.email.lower()),
+                "is_env_owner": u.email.lower() in {e.lower() for e in get_settings().owner_emails.split(",") if e.strip()},
                 "subscription": None
                 if s is None
                 else {
@@ -810,6 +835,122 @@ async def admin_page(request: Request, session: SessionDep):
         }
     )
     return templates.TemplateResponse(request, "admin.html", ctx)
+
+
+@router.post("/app/admin/llm/models")
+async def admin_llm_models_preview(
+    request: Request,
+    session: SessionDep,
+    body: LLMModelsPreviewBody,
+):
+    """Fetch available models from the provider's /models endpoint (owner only, with confirmation)."""
+    user, admin = await _admin_guard(request, session)
+    if admin.role != "owner":
+        return JSONResponse({"detail": "owner required"}, status_code=403)
+    base_url = (body.base_url or "").strip().rstrip("/")
+    api_key = (body.api_key or "").strip()
+    if not base_url or not base_url.startswith(("http://", "https://")):
+        return JSONResponse({"detail": "Укажите корректный Base URL (http/https)"}, status_code=400)
+    # Build models URL: OpenAI-compatible uses /models
+    models_url = f"{base_url}/models"
+    headers: dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    client = get_http_client()
+    try:
+        resp = await client.get(models_url, headers=headers, timeout=15)
+    except Exception as exc:  # noqa: BLE001
+        return JSONResponse({"detail": f"Не удалось подключиться: {exc.__class__.__name__}"}, status_code=502)
+    if resp.status_code in {401, 403}:
+        return JSONResponse({"detail": "Ключ отклонён или не имеет прав (401/403)"}, status_code=resp.status_code)
+    if resp.status_code == 429:
+        return JSONResponse({"detail": "Провайдер вернул 429 — лимит запросов"}, status_code=429)
+    if resp.status_code >= 400:
+        try:
+            detail = resp.json().get("error", {}).get("message") or resp.text[:200]
+        except Exception:
+            detail = resp.text[:200]
+        return JSONResponse({"detail": f"Провайдер вернул {resp.status_code}: {detail}"}, status_code=resp.status_code)
+    try:
+        payload = resp.json()
+    except Exception:
+        return JSONResponse({"detail": "Провайдер вернул не-JSON"}, status_code=502)
+    # OpenAI-compatible shape: {"data": [{"id": "model", ...}, ...]} or {"models": [...]}
+    raw_models: list = []
+    if isinstance(payload, dict):
+        if isinstance(payload.get("data"), list):
+            raw_models = payload["data"]
+        elif isinstance(payload.get("models"), list):
+            raw_models = payload["models"]
+        elif isinstance(payload.get("result"), list):
+            raw_models = payload["result"]
+    elif isinstance(payload, list):
+        raw_models = payload
+    models: list[str] = []
+    for item in raw_models:
+        if isinstance(item, str):
+            models.append(item)
+        elif isinstance(item, dict):
+            mid = item.get("id") or item.get("name") or item.get("model")
+            if mid:
+                models.append(str(mid))
+    models = sorted(set(m.strip() for m in models if m and m.strip()))
+    if not models:
+        return JSONResponse({"detail": "Провайдер не вернул ни одной модели"}, status_code=502)
+    return JSONResponse({"models": models, "count": len(models)})
+
+
+@router.post("/app/admin/users/{user_id}/role")
+async def admin_set_role(
+    request: Request,
+    session: SessionDep,
+    user_id: int,
+    role: Annotated[str, Form()] = "",
+    confirm: Annotated[str, Form()] = "",
+):
+    """Owner assigns support/owner role to any user (with explicit confirmation)."""
+    user, admin = await _admin_guard(request, session)
+    if admin.role != "owner":
+        return _with_msg("/app/admin", "Роль support: доступ только для просмотра", "err")
+    if confirm.strip().lower() != "да" and confirm.strip().lower() != "yes" and confirm.strip() != "1":
+        # Fallback: also accept hidden confirm token "confirm"
+        if confirm.strip() != "confirm":
+            return _with_msg("/app/admin", "Подтвердите назначение — напишите «да»", "err")
+    target = await session.get(User, user_id)
+    if target is None:
+        return _with_msg("/app/admin", "Пользователь не найден", "err")
+    if target.id == user.id:
+        return _with_msg("/app/admin", "Нельзя менять свою роль", "err")
+    # Env owners are immutable via UI
+    if target.email.lower() in {e.lower() for e in get_settings().owner_emails.split(",") if e.strip()}:
+        return _with_msg("/app/admin", "Этот email — владелец из OWNER_EMAILS (env) и меняется только в секретах", "err")
+    role = role.strip().lower()
+    if role not in {"support", "owner", "none"}:
+        return _with_msg("/app/admin", "Роль должна быть support / owner / none", "err")
+    # Ensure AdminUser row exists
+    existing = (await session.execute(select(AdminUser).where(AdminUser.email == target.email.lower()))).scalar_one_or_none()
+    if role == "none":
+        if existing is not None:
+            await session.delete(existing)
+            await session.commit()
+        await record_admin_action(
+            session, actor_id=user.id, action="admin_role.remove", target=target.email, detail={"role": "none"}, ip=request.client.host if request.client else None,
+        )
+        return _with_msg("/app/admin", f"Права админа у {target.email} сняты")
+    # Create or update
+    if existing is None:
+        existing = AdminUser(email=target.email.lower(), role=role, totp_enabled=False, totp_secret_encrypted="")
+        session.add(existing)
+    else:
+        existing.role = role
+        # Reset 2FA if role changed to force re-setup
+        if not existing.totp_enabled:
+            existing.totp_secret_encrypted = ""
+    await session.commit()
+    await record_admin_action(
+        session, actor_id=user.id, action="admin_role.grant", target=target.email, detail={"role": role}, ip=request.client.host if request.client else None,
+    )
+    return _with_msg("/app/admin", f"{target.email} — назначен как {role}")
 
 
 @router.post("/app/admin/llm/add")

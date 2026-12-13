@@ -39,22 +39,35 @@ def role_for_email(email: str) -> str | None:
 
 async def get_or_create_admin_user(session: AsyncSession, email: str) -> AdminUser | None:
     email = email.lower()
-    role = role_for_email(email)
-    if role is None:
-        return None
+    env_role = role_for_email(email)
     row = (
         await session.execute(select(AdminUser).where(AdminUser.email == email))
     ).scalar_one_or_none()
+    # DB-assigned admins (via UI) are valid even if not in env
+    if env_role is None and row is None:
+        return None
     if row is None:
-        row = AdminUser(email=email, role=role)
+        # First time — bootstrap from env
+        assert env_role is not None
+        row = AdminUser(email=email, role=env_role)
         session.add(row)
         await session.commit()
         await session.refresh(row)
-    elif row.role != role:
-        # Env list is the source of truth for roles
-        row.role = role
+        return row
+    # If env defines a role, env wins (OWNER_EMAILS / ADMIN_SUPPORT_EMAILS)
+    if env_role is not None and row.role != env_role:
+        row.role = env_role
         await session.commit()
     return row
+
+
+async def get_admin_role(session: AsyncSession, email: str) -> str | None:
+    """Return effective role: env or DB (for UI assignment)."""
+    env = role_for_email(email)
+    if env is not None:
+        return env
+    row = (await session.execute(select(AdminUser).where(AdminUser.email == email.lower()))).scalar_one_or_none()
+    return row.role if row else None
 
 
 def admin_2fa_cookie_valid(request: Request, admin: AdminUser) -> bool:
