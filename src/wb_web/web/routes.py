@@ -308,11 +308,69 @@ async def shops_page(request: Request, session: SessionDep):
     return templates.TemplateResponse(request, "shops.html", ctx)
 
 
+@router.post("/app/shops/preview")
+async def shops_preview(
+    request: Request,
+    session: SessionDep,
+    marketplace: Annotated[str, Form()] = "wb",
+    wb_token: Annotated[str, Form()] = "",
+    ozon_client_id: Annotated[str, Form()] = "",
+    ozon_api_key: Annotated[str, Form()] = "",
+):
+    """AJAX preview: validate credentials and return suggested name. No DB write."""
+    user, access, _ = await _ctx(request, session)
+    if not access.allowed:
+        # Return JSON instead of redirect so fetch() can show a proper error
+        return JSONResponse(
+            {"ok": False, "error": "Подписка неактивна — проверка ключей недоступна. Оплатите подписку или попросите админа включить льготу."},
+            status_code=402,
+        )
+    marketplace = marketplace if marketplace in {"wb", "ozon"} else "wb"
+    if marketplace == "ozon":
+        client_id = ozon_client_id.strip()
+        api_key = ozon_api_key.strip()
+        if len(client_id) < 3 or len(api_key) < 8:
+            return JSONResponse({"ok": False, "error": "Укажите Client-Id и Api-Key"}, status_code=400)
+        try:
+            from wb_web.ozon.client import OzonClient
+
+            async with OzonClient(client_id=client_id, api_key=api_key) as client:
+                name = None
+                try:
+                    info = await client.get_seller_info()
+                    name = client.seller_display_name(info)
+                except Exception:
+                    name = None
+                feedback_access = True
+                try:
+                    await client.list_reviews(status="NEW", limit=20)
+                except Exception:
+                    feedback_access = False
+                if not name:
+                    name = f"Ozon {client_id}"
+                return JSONResponse({"ok": True, "marketplace": "ozon", "display_name": name, "suggested_name": name, "feedback_access": feedback_access})
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"Ozon API: {exc.__class__.__name__}: {str(exc)[:200]}"}, status_code=502)
+    else:
+        wb_token = wb_token.strip()
+        if len(wb_token) < 8:
+            return JSONResponse({"ok": False, "error": "WB токен слишком короткий"}, status_code=400)
+        try:
+            from wb_web.wb.client import WildberriesClient
+
+            async with WildberriesClient(wb_token) as client:
+                validation = await client.validate_token(require_feedback_access=False)
+                name = validation.seller.display_name or validation.seller.name
+                return JSONResponse({"ok": True, "marketplace": "wb", "display_name": name, "suggested_name": name, "feedback_access": validation.feedback_access, "seller_name": validation.seller.name})
+        except Exception as exc:
+            return JSONResponse({"ok": False, "error": f"WB API: {exc.__class__.__name__}: {str(exc)[:200]}"}, status_code=502)
+
+
 @router.post("/app/shops")
 async def shops_create(
     request: Request,
     session: SessionDep,
-    name: Annotated[str, Form()],
+    name: Annotated[str, Form()] = "",
     wb_token: Annotated[str, Form()] = "",
     niche_ids: Annotated[list[str] | None, Form()] = None,
     marketplace: Annotated[str, Form()] = "wb",
@@ -335,6 +393,48 @@ async def shops_create(
     unknown = [n for n in niche_ids if n not in available]
     if unknown:
         return _with_msg("/app/shops", f"Неизвестные ниши: {', '.join(unknown)}", "err")
+    # Auto-pull name from marketplace if user left it empty
+    resolved_seller_name: str | None = None
+    if not name:
+        if marketplace == "ozon":
+            try:
+                from wb_web.ozon.client import OzonClient
+
+                cid = ozon_client_id.strip()
+                akey = ozon_api_key.strip()
+                if len(cid) >= 3 and len(akey) >= 8:
+                    async with OzonClient(client_id=cid, api_key=akey) as _cli:
+                        try:
+                            _info = await _cli.get_seller_info()
+                            resolved_seller_name = _cli.seller_display_name(_info)
+                        except Exception:
+                            resolved_seller_name = None
+                        if resolved_seller_name:
+                            name = resolved_seller_name.strip()[:200]
+                        else:
+                            name = f"Ozon {cid[:4]}…{cid[-2:]}" if len(cid) > 6 else f"Ozon {cid}" if cid else ""
+            except Exception:
+                pass
+            if not name:
+                return _with_msg("/app/shops", "Не удалось получить название из Ozon — укажите название вручную и проверьте ключи", "err")
+        else:
+            try:
+                from wb_web.wb.client import WildberriesClient
+
+                token = wb_token.strip()
+                if len(token) >= 8:
+                    async with WildberriesClient(token) as _cli:
+                        _v = await _cli.validate_token(require_feedback_access=False)
+                        resolved_seller_name = _v.seller.display_name or _v.seller.name
+                        if resolved_seller_name:
+                            name = resolved_seller_name.strip()[:200]
+            except Exception:
+                pass
+            if not name:
+                return _with_msg("/app/shops", "Не удалось получить название из WB API — укажите название вручную или проверьте токен", "err")
+        if not name or len(name) > 200:
+            return _with_msg("/app/shops", "Название кабинета должно быть 1..200 символов", "err")
+
     encryptor = SecretEncryptor.from_settings()
     if marketplace == "ozon":
         client_id = ozon_client_id.strip()
@@ -346,6 +446,7 @@ async def shops_create(
             name=name,
             marketplace="ozon",
             wb_token_encrypted="",
+            wb_seller_name=resolved_seller_name,
             ozon_client_id=client_id,
             ozon_api_key_encrypted=encryptor.encrypt(api_key),
             niche_ids=niche_ids,
@@ -353,20 +454,24 @@ async def shops_create(
         )
     else:
         wb_token = wb_token.strip()
-        if not name or len(wb_token) < 8:
-            return _with_msg("/app/shops", "Название пустое или токен короче 8 символов", "err")
+        if len(wb_token) < 8:
+            return _with_msg("/app/shops", "WB токен короче 8 символов", "err")
+        if not name or len(name) > 200:
+            return _with_msg("/app/shops", "Название должно быть 1..200 символов", "err")
         shop = Shop(
             owner_id=user.id,
             name=name,
             marketplace="wb",
             wb_token_encrypted=encryptor.encrypt(wb_token),
+            wb_seller_name=resolved_seller_name,
             niche_ids=niche_ids,
             mode="manual",
         )
     session.add(shop)
     await session.commit()
     await track(session, event="shop.create", user_id=user.id, shop_id=shop.id)
-    return _with_msg("/app/shops", "Магазин подключён")
+    suffix = f" — «{name}»" if name else ""
+    return _with_msg("/app/shops", f"Кабинет подключён{suffix} · маркетплейс: {marketplace.upper()}")
 
 
 async def _owned_shop(session: SessionDep, user: User, shop_id: int) -> Shop | None:
@@ -773,11 +878,27 @@ async def admin_page(request: Request, session: SessionDep):
             await session.execute(select(Subscription).where(Subscription.user_id.in_([u.id for u in users])))
         ).scalars()
     }
-    # Admin roles for each user (env + DB)
-    admin_map = {
-        r.email: r.role
-        for r in (await session.execute(select(AdminUser).where(AdminUser.email.in_([u.email.lower() for u in users])))).scalars().all()
-    }
+    # Admin roles for each user (env + DB) — with graceful fallback if migration not yet applied
+    try:
+        admin_rows_all = (await session.execute(select(AdminUser).where(AdminUser.email.in_([u.email.lower() for u in users])))).scalars().all()
+        admin_map = {r.email: r.role for r in admin_rows_all}
+        billing_exempt_map = {r.email: bool(getattr(r, "billing_exempt", False)) for r in admin_rows_all}
+    except Exception as exc:
+        # Fallback for DB before migration 202612140100 (no billing_exempt column)
+        if "billing_exempt" in str(exc).lower() or "no such column" in str(exc).lower():
+            await session.rollback()
+            billing_exempt_map = {}
+            try:
+                rows_em = (
+                    await session.execute(
+                        select(AdminUser.email, AdminUser.role).where(AdminUser.email.in_([u.email.lower() for u in users]))
+                    )
+                ).all()
+                admin_map = {r.email: r.role for r in rows_em}
+            except Exception:
+                admin_map = {}
+        else:
+            raise
     # Also include env roles for those not yet in DB
     for u in users:
         if u.email.lower() not in admin_map:
@@ -794,6 +915,7 @@ async def admin_page(request: Request, session: SessionDep):
                 "is_active": u.is_active,
                 "admin_role": admin_map.get(u.email.lower()),
                 "is_env_owner": u.email.lower() in {e.lower() for e in get_settings().owner_emails.split(",") if e.strip()},
+                "billing_exempt": billing_exempt_map.get(u.email.lower(), False),
                 "subscription": None
                 if s is None
                 else {
@@ -850,9 +972,21 @@ async def admin_llm_models_preview(
     base_url = (body.base_url or "").strip().rstrip("/")
     api_key = (body.api_key or "").strip()
     if not base_url or not base_url.startswith(("http://", "https://")):
-        return JSONResponse({"detail": "Укажите корректный Base URL (http/https)"}, status_code=400)
-    # Build models URL: OpenAI-compatible uses /models
-    models_url = f"{base_url}/models"
+        return JSONResponse({"detail": "Укажите корректный Base URL (http/https), например https://openrouter.ai/api/v1"}, status_code=400)
+    # If user pasted a console URL (…/console/…/models) — it's a web page, not API.
+    if "/console" in base_url.lower():
+        return JSONResponse(
+            {
+                "detail": "Похоже, вы вставили ссылку из консоли (…/console/…), а не API Base URL. Для OpenRouter это https://openrouter.ai/api/v1, для OpenAI — https://api.openai.com/v1, для Z.ai — https://open.bigmodel.cn/api/paas/v4. Вставьте именно Base URL из документации провайдера."
+            },
+            status_code=400,
+        )
+    # Build models URL: OpenAI-compatible uses /models; avoid doubling if already ends with /models
+    clean = base_url.rstrip("/")
+    if clean.lower().endswith("/models"):
+        models_url = clean
+    else:
+        models_url = f"{clean}/models"
     headers: dict[str, str] = {}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -860,21 +994,34 @@ async def admin_llm_models_preview(
     try:
         resp = await client.get(models_url, headers=headers, timeout=15)
     except Exception as exc:  # noqa: BLE001
-        return JSONResponse({"detail": f"Не удалось подключиться: {exc.__class__.__name__}"}, status_code=502)
+        return JSONResponse({"detail": f"Не удалось подключиться к {models_url}: {exc.__class__.__name__}: {str(exc)[:200]}"}, status_code=502)
     if resp.status_code in {401, 403}:
-        return JSONResponse({"detail": "Ключ отклонён или не имеет прав (401/403)"}, status_code=resp.status_code)
+        return JSONResponse({"detail": "Ключ отклонён или не имеет прав (401/403) — проверьте API-ключ"}, status_code=resp.status_code)
     if resp.status_code == 429:
         return JSONResponse({"detail": "Провайдер вернул 429 — лимит запросов"}, status_code=429)
     if resp.status_code >= 400:
         try:
-            detail = resp.json().get("error", {}).get("message") or resp.text[:200]
+            detail = resp.json().get("error", {}).get("message") or resp.text[:300]
         except Exception:
-            detail = resp.text[:200]
-        return JSONResponse({"detail": f"Провайдер вернул {resp.status_code}: {detail}"}, status_code=resp.status_code)
+            detail = resp.text[:300]
+        return JSONResponse({"detail": f"Провайдер вернул {resp.status_code} на {models_url}: {detail}"}, status_code=resp.status_code)
+    # Try JSON, but give detailed error if HTML/text
     try:
         payload = resp.json()
     except Exception:
-        return JSONResponse({"detail": "Провайдер вернул не-JSON"}, status_code=502)
+        ctype = resp.headers.get("content-type", "")
+        snippet = (resp.text or "")[:800].strip()
+        if "<html" in snippet.lower() or "text/html" in ctype.lower():
+            return JSONResponse(
+                {
+                    "detail": f"Провайдер вернул HTML вместо JSON (HTTP {resp.status_code}, {ctype}). Похоже, Base URL — страница сайта, а не API. Для OpenRouter используйте https://openrouter.ai/api/v1, для Z.ai — https://open.bigmodel.cn/api/paas/v4, для OpenAI — https://api.openai.com/v1. URL запроса: {models_url}"
+                },
+                status_code=502,
+            )
+        return JSONResponse(
+            {"detail": f"Провайдер вернул не-JSON (HTTP {resp.status_code}, {ctype}): {snippet[:400]} — URL: {models_url}"},
+            status_code=502,
+        )
     # OpenAI-compatible shape: {"data": [{"id": "model", ...}, ...]} or {"models": [...]}
     raw_models: list = []
     if isinstance(payload, dict):
@@ -968,8 +1115,69 @@ async def admin_llm_add(
         return _with_msg("/app/admin", "Роль support: доступ только для просмотра", "err")
     label, base_url = label.strip(), base_url.strip()
     model_list = [m.strip() for m in models.split(",") if m.strip()]
-    if not label or not base_url.startswith(("http://", "https://")) or not model_list:
-        return _with_msg("/app/admin", "Укажите название, URL (http/https) и хотя бы одну модель", "err")
+    # Minimal: label optional — auto from host; models optional — try to pull from API if empty
+    if not label:
+        try:
+            from urllib.parse import urlparse
+
+            host = (urlparse(base_url).hostname or "").lower()
+            if "openrouter" in host:
+                label = "OpenRouter"
+            elif "z.ai" in host or "bigmodel" in host or "zhipu" in host:
+                label = "Z.ai"
+            elif "openai" in host:
+                label = "OpenAI"
+            elif host:
+                label = host
+            else:
+                label = "Провайдер"
+        except Exception:
+            label = "Провайдер"
+    # If models empty but we have base_url+key, try to auto-pull once (minimal UX: just key+URL)
+    if not model_list and base_url.startswith(("http://", "https://")) and "/console" not in base_url.lower():
+        try:
+            from wb_web.core.http import get_http_client
+
+            clean = base_url.rstrip("/")
+            if clean.lower().endswith("/models"):
+                models_url = clean
+            else:
+                models_url = f"{clean}/models"
+            headers: dict[str, str] = {}
+            if api_key.strip():
+                headers["Authorization"] = f"Bearer {api_key.strip()}"
+            client = get_http_client()
+            resp = await client.get(models_url, headers=headers, timeout=12)
+            if resp.status_code < 400:
+                try:
+                    payload = resp.json()
+                    raw: list = []
+                    if isinstance(payload, dict):
+                        if isinstance(payload.get("data"), list):
+                            raw = payload["data"]
+                        elif isinstance(payload.get("models"), list):
+                            raw = payload["models"]
+                    elif isinstance(payload, list):
+                        raw = payload
+                    pulled = []
+                    for item in raw:
+                        if isinstance(item, str):
+                            pulled.append(item)
+                        elif isinstance(item, dict):
+                            mid = item.get("id") or item.get("name") or item.get("model")
+                            if mid:
+                                pulled.append(str(mid))
+                    pulled = [m.strip() for m in pulled if m.strip()][:20]  # cap 20 for auto
+                    if pulled:
+                        model_list = pulled
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    if "/console" in base_url.lower():
+        return _with_msg("/app/admin", "Base URL похож на страницу консоли (…/console/…/models). Нужен именно API Base URL: OpenRouter — https://openrouter.ai/api/v1, OpenAI — https://api.openai.com/v1, Z.ai — https://open.bigmodel.cn/api/paas/v4. Скопируйте Base URL из документации, а не ссылку из адресной строки консоли.", "err")
+    if not base_url.startswith(("http://", "https://")) or not model_list:
+        return _with_msg("/app/admin", "Укажите URL (http/https) и хотя бы одну модель — или вставьте API-ключ и нажмите «Загрузить модели из API»", "err")
     row = LLMProvider(
         label=label[:80],
         base_url=base_url[:300],
@@ -1118,3 +1326,44 @@ async def admin_toggle(
         ip=request.client.host if request.client else None,
     )
     return _with_msg("/app/admin", f"Пользователь #{user_id}: {'включён' if target.is_active else 'отключён'}")
+
+
+@router.post("/app/admin/users/{user_id}/billing-exempt")
+async def admin_toggle_billing_exempt(
+    request: Request,
+    session: SessionDep,
+    user_id: int,
+    exempt: Annotated[str, Form()] = "false",
+):
+    """Owner toggles billing exemption for an admin (no paywall). Only for admins."""
+    user, admin = await _admin_guard(request, session)
+    if admin.role != "owner":
+        return _with_msg("/app/admin", "Роль support: доступ только для просмотра", "err")
+    target = await session.get(User, user_id)
+    if target is None:
+        return _with_msg("/app/admin", "Пользователь не найден", "err")
+    want_exempt = str(exempt).lower() in {"true", "1", "on", "yes", "да"}
+    # Target must be an admin (has AdminUser row or is env owner). If not admin, create admin first or deny.
+    admin_target = (await session.execute(select(AdminUser).where(AdminUser.email == target.email.lower()))).scalar_one_or_none()
+    # Allow toggling for any user that is currently an admin OR if we want to make them exempt we auto-create admin as support?
+    # But per spec: selection for which admins we remove subscription — so only existing admins.
+    if admin_target is None:
+        # If env owner without DB row, create it
+        env_role = role_for_email(target.email)
+        if env_role is None:
+            return _with_msg("/app/admin", "Пользователь не является админом — сначала назначьте роль support/owner", "err")
+        admin_target = AdminUser(email=target.email.lower(), role=env_role, billing_exempt=want_exempt)
+        session.add(admin_target)
+    else:
+        admin_target.billing_exempt = want_exempt
+    await session.commit()
+    await record_admin_action(
+        session,
+        actor_id=user.id,
+        action="admin_billing_exempt.enable" if want_exempt else "admin_billing_exempt.disable",
+        target=target.email,
+        detail={"billing_exempt": want_exempt, "role": admin_target.role},
+        ip=request.client.host if request.client else None,
+    )
+    state = "включена (без подписки)" if want_exempt else "выключена (подписка нужна)"
+    return _with_msg("/app/admin", f"Подписка для {target.email}: {state}")

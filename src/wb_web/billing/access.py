@@ -21,9 +21,27 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from wb_web.auth.deps import CurrentUser, SessionDep
-from wb_web.db.models import Subscription, User
+from wb_web.db.models import AdminUser, Subscription, User
 
 GRACE_DAYS = 7
+
+
+async def is_user_billing_exempt(user: User, session: AsyncSession) -> bool:
+    """Return True if user is an admin with billing_exempt flag.
+
+    Only users that have an AdminUser row with billing_exempt=True are exempt.
+    Env owners without a DB row are NOT automatically exempt — they must be
+    assigned a role and toggled in /app/admin.
+    """
+    try:
+        val = (
+            await session.execute(
+                select(AdminUser.billing_exempt).where(AdminUser.email == user.email.lower())
+            )
+        ).scalar_one_or_none()
+        return bool(val)
+    except Exception:
+        return False
 
 
 @dataclass(frozen=True)
@@ -93,6 +111,35 @@ def compute_access(
 
 
 async def resolve_access(user: User, session: AsyncSession) -> AccessContext:
+    # Admin billing exemption: if flagged, subscription is ignored (full access)
+    try:
+        exempt = (
+            await session.execute(
+                select(AdminUser.billing_exempt).where(AdminUser.email == user.email.lower())
+            )
+        ).scalar_one_or_none()
+        if exempt:
+            # Return a synthetic active context — no paywall, even if trial expired
+            from datetime import UTC  # local to avoid circular
+
+            subscription = (
+                await session.execute(select(Subscription).where(Subscription.user_id == user.id))
+            ).scalar_one_or_none()
+            trial_end = _aware(user.trial_ends_at)
+            period_end = _aware(subscription.current_period_end) if subscription else None
+            plan = subscription.plan if subscription else "business"
+            status = subscription.status if subscription else "active"
+            return AccessContext(
+                allowed=True,
+                state="active",
+                plan=plan,
+                status=status,
+                reason="admin_exempt",
+                trial_ends_at=trial_end,
+                current_period_end=period_end,
+            )
+    except Exception:
+        pass
     subscription = (
         await session.execute(select(Subscription).where(Subscription.user_id == user.id))
     ).scalar_one_or_none()

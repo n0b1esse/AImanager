@@ -76,6 +76,17 @@
               <span class="muted small">Владелец из OWNER_EMAILS — меняется только в GitHub Secrets</span>
             {% endif %}
           </div>
+          {% if row.admin_role %}
+          <div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--border)">
+            <div class="small muted" style="margin-bottom:4px">Подписка:
+              {% if row.billing_exempt %}<span class="badge" style="background:rgba(61,214,140,.15);border-color:rgba(61,214,140,.45);color:#8af0ba">без подписки ✓</span>{% else %}<span class="badge">требуется подписка</span>{% endif %}
+            </div>
+            <form method="post" action="/app/admin/users/{{ row.id }}/billing-exempt" onsubmit="return confirm('{{ 'Вернуть требование подписки для ' if row.billing_exempt else 'Убрать подписку и дать бесплатный доступ для ' }}{{ row.email }}?')">
+              <input type="hidden" name="exempt" value="{{ 'false' if row.billing_exempt else 'true' }}">
+              <button class="btn small {{ 'ghost' if row.billing_exempt else 'primary' }}" type="submit">{{ 'Вернуть подписку' if row.billing_exempt else 'Убрать подписку (бесплатно)' }}</button>
+            </form>
+          </div>
+          {% endif %}
           {% else %}
           <span class="muted small">read-only</span>
           {% endif %}
@@ -135,28 +146,43 @@
   <p class="muted">Провайдеров пока нет — генерация ответов недоступна.</p>
   {% endif %}
 
-  <h4 style="margin-top:18px">Добавить провайдера</h4>
+  <h4 style="margin-top:18px">Добавить провайдера — 2 поля</h4>
+  <p class="muted small" style="margin:4px 0 12px">Вставьте <b>Base URL</b> и <b>API-ключ</b> → нажмите «Загрузить» — модели подтянутся сами из API. Название подставится автоматически.</p>
   <form method="post" action="/app/admin/llm/add" id="llm-add-form">
-    <div class="grid cols-2">
-      <div><label for="llm_label">Название</label><input id="llm_label" type="text" name="label" placeholder="OpenRouter / Z.ai" maxlength="80" required></div>
-      <div><label for="llm_priority">Приоритет (меньше — раньше)</label><input id="llm_priority" type="number" name="priority" value="0"></div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px">
+      <button type="button" class="preset-tile active" data-url="https://openrouter.ai/api/v1" data-label="OpenRouter" style="padding:10px;border-radius:10px;border:2px solid var(--brand);background:rgba(20,184,166,.10);cursor:pointer;text-align:center">
+        <span style="font-weight:700;font-size:13px">OpenRouter</span><br><span class="muted small" style="font-size:11px">openrouter.ai</span>
+      </button>
+      <button type="button" class="preset-tile" data-url="https://open.bigmodel.cn/api/paas/v4" data-label="Z.ai" style="padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--panel-2);cursor:pointer;text-align:center">
+        <span style="font-weight:700;font-size:13px">Z.ai</span><br><span class="muted small" style="font-size:11px">bigmodel.cn</span>
+      </button>
+      <button type="button" class="preset-tile" data-url="" data-label="" style="padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--panel-2);cursor:pointer;text-align:center">
+        <span style="font-weight:700;font-size:13px">Custom</span><br><span class="muted small" style="font-size:11px">свой URL</span>
+      </button>
     </div>
-    <label for="llm_url">Base URL</label>
-    <input id="llm_url" type="text" name="base_url" placeholder="https://openrouter.ai/api/v1" maxlength="300" required>
-    <label for="llm_key">API-ключ <span class="muted">(хранится зашифрованным)</span></label>
-    <input id="llm_key" type="password" name="api_key" autocomplete="new-password" placeholder="sk-or-…">
-    <div class="row" style="margin-top:10px;align-items:center">
-      <button type="button" class="btn small ghost" id="llm-load-models" style="min-height:36px">Загрузить модели из API</button>
-      <span id="llm-load-status" class="muted small" style="margin-left:8px"></span>
+    <label for="llm_url">Base URL *</label>
+    <input id="llm_url" type="text" name="base_url" placeholder="https://openrouter.ai/api/v1" maxlength="300" required value="https://openrouter.ai/api/v1">
+    <label for="llm_key">API-ключ * <span class="muted">(хранится зашифрованным)</span></label>
+    <div style="display:flex;gap:8px;align-items:center">
+      <input id="llm_key" type="password" name="api_key" autocomplete="new-password" placeholder="sk-or-… / z.ai key" style="flex:1">
+      <button type="button" class="btn small primary" id="llm-load-models" style="white-space:nowrap;min-height:44px">↻ Загрузить модели</button>
     </div>
-    <label for="llm_models">Модели через запятую (по порядку) <span class="muted">— или выбери из списка ниже</span></label>
-    <input id="llm_models" type="text" name="models" placeholder="qwen/qwen3-next-80b-a3b-instruct:free, openrouter/free" maxlength="1000" required>
+    <span id="llm-load-status" class="muted small" style="display:block;margin-top:6px;min-height:16px"></span>
+    <label for="llm_models">Модели * <span class="muted">— подтянутся из API или впиши вручную</span></label>
+    <input id="llm_models" type="text" name="models" placeholder="нажми «Загрузить» или введи вручную" maxlength="1000" required>
     <div id="llm-picker" style="display:none;margin-top:10px;border:1px solid var(--border);border-radius:10px;background:var(--panel-2);padding:12px">
       <div class="row" style="margin-bottom:8px"><input type="text" id="llm-filter" placeholder="Фильтр по имени модели…" style="flex:1"><span id="llm-picker-count" class="muted small"></span></div>
       <div id="llm-picker-list" style="max-height:240px;overflow:auto;display:grid;gap:6px"></div>
       <div class="row" style="margin-top:8px"><button type="button" class="btn small" id="llm-select-all">Выбрать все видимые</button><button type="button" class="btn small ghost" id="llm-clear-all">Очистить</button></div>
     </div>
-    <div class="form-foot"><button class="btn primary" type="submit">Добавить провайдера</button></div>
+    <details style="margin-top:12px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--panel-2)">
+      <summary class="small" style="cursor:pointer;color:var(--muted)">Дополнительно: название и приоритет</summary>
+      <div class="grid cols-2" style="margin-top:10px">
+        <div><label for="llm_label">Название (авто)</label><input id="llm_label" type="text" name="label" placeholder="оставь пустым — подставим из URL" maxlength="80"></div>
+        <div><label for="llm_priority">Приоритет</label><input id="llm_priority" type="number" name="priority" value="0"></div>
+      </div>
+    </details>
+    <div class="form-foot"><button class="btn primary" type="submit" style="width:100%;justify-content:center">Добавить провайдера</button></div>
   </form>
 </div>
 <script>
@@ -171,6 +197,21 @@
   const filterEl=document.getElementById('llm-filter');
   const countEl=document.getElementById('llm-picker-count');
   if(!btn||!urlInput||!keyInput||!modelsInput) return;
+  const labelInput=document.getElementById('llm_label');
+  // preset tiles
+  document.querySelectorAll('.preset-tile').forEach(tile=>{
+    tile.addEventListener('click', ()=>{
+      document.querySelectorAll('.preset-tile').forEach(t=>{ t.style.border='1px solid var(--border)'; t.style.background='var(--panel-2)'; });
+      tile.style.border='2px solid var(--brand)'; tile.style.background='rgba(20,184,166,.10)';
+      const url=t.dataset.url;
+      const lbl=t.dataset.label;
+      if(url!==undefined){
+        urlInput.value=url;
+        urlInput.dispatchEvent(new Event('input'));
+      }
+      if(lbl && labelInput && !labelInput.value) labelInput.placeholder='напр. '+lbl;
+    });
+  });
   let allModels=[];
   function syncInput(){ modelsInput.value = Array.from(listEl.querySelectorAll('input[type=checkbox]:checked')).map(cb=>cb.value).join(', '); }
   function render(){
@@ -190,22 +231,32 @@
   filterEl&&filterEl.addEventListener('input', render);
   document.getElementById('llm-select-all').addEventListener('click', ()=>{ listEl.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.checked=true); syncInput(); });
   document.getElementById('llm-clear-all').addEventListener('click', ()=>{ listEl.querySelectorAll('input[type=checkbox]').forEach(cb=>cb.checked=false); syncInput(); });
-  btn.addEventListener('click', async ()=>{
+  async function doLoad(auto){
     const base_url=urlInput.value.trim();
     const api_key=keyInput.value.trim();
-    if(!base_url){ statusEl.textContent='Укажи Base URL'; return; }
-    if(!api_key){ if(!confirm('Без API-ключа провайдер может не вернуть список. Продолжить?')) return; }
+    if(!base_url){ if(!auto) statusEl.textContent='Выбери пресет или укажи Base URL'; return; else return; }
+    if(!api_key){ if(auto) return; if(!confirm('Без API-ключа провайдер может не вернуть список. Продолжить?')) return; }
     btn.disabled=true; statusEl.textContent='Загрузка…'; picker.style.display='none';
     try{
       const r=await fetch('/app/admin/llm/models', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({base_url, api_key}), credentials:'same-origin'});
       const j=await r.json();
       if(!r.ok) throw new Error(j.detail||('HTTP '+r.status));
       allModels=j.models||[];
-      statusEl.textContent='Найдено: '+allModels.length;
+      statusEl.textContent='Найдено: '+allModels.length + (auto ? ' (авто)' : '');
       picker.style.display='block';
       render();
+      if(allModels.length && !modelsInput.value.trim()){
+        // auto-select first 3 for convenience if empty
+        // but keep picker for manual selection
+      }
     }catch(e){ statusEl.textContent='Ошибка: '+(e.message||e); } finally { btn.disabled=false; }
-  });
+  }
+  btn.addEventListener('click', ()=>doLoad(false));
+  // автоподтяжка через 800мс после ввода ключа/URL
+  let _autoTimer=null;
+  function scheduleAuto(){ clearTimeout(_autoTimer); _autoTimer=setTimeout(()=>doLoad(true), 800); }
+  keyInput.addEventListener('input', scheduleAuto);
+  urlInput.addEventListener('input', scheduleAuto);
   // also support Enter in models input to sync picker if manually edited
   modelsInput.addEventListener('change', ()=>{ if(picker.style.display!=='none') render(); });
 })();

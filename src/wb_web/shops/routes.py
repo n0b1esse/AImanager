@@ -28,12 +28,52 @@ router = APIRouter(prefix="/shops", tags=["shops"])
 
 
 class CreateShopBody(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    # name is optional — if empty we auto-fetch from marketplace API
+    name: str = Field(default="", max_length=200)
     marketplace: Literal["wb", "ozon"] = "wb"
     wb_token: str = Field(default="", max_length=4000)
     ozon_client_id: str = Field(default="", max_length=64)
     ozon_api_key: str = Field(default="", max_length=4000)
     niche_ids: list[str] = Field(default_factory=list)
+
+
+class PreviewShopBody(BaseModel):
+    marketplace: Literal["wb", "ozon"] = "wb"
+    wb_token: str = Field(default="", max_length=4000)
+    ozon_client_id: str = Field(default="", max_length=64)
+    ozon_api_key: str = Field(default="", max_length=4000)
+
+
+async def _resolve_wb_display_name(wb_token: str) -> str | None:
+    """Try to fetch seller display name from WB. Returns None on failure."""
+    wb_token = wb_token.strip()
+    if len(wb_token) < 8:
+        return None
+    try:
+        from wb_web.wb.client import WildberriesClient
+
+        async with WildberriesClient(wb_token) as client:
+            validation = await client.validate_token(require_feedback_access=False)
+            return validation.seller.display_name or validation.seller.name
+    except Exception:
+        return None
+
+
+async def _resolve_ozon_display_name(client_id: str, api_key: str) -> str | None:
+    """Try to fetch seller display name from Ozon."""
+    client_id = client_id.strip()
+    api_key = api_key.strip()
+    if len(client_id) < 3 or len(api_key) < 8:
+        return None
+    try:
+        from wb_web.ozon.client import OzonClient
+
+        async with OzonClient(client_id=client_id, api_key=api_key) as client:
+            info = await client.get_seller_info()
+            name = client.seller_display_name(info)
+            return name
+    except Exception:
+        return None
 
 
 def _public(shop: Shop) -> dict:
@@ -59,6 +99,68 @@ def _public(shop: Shop) -> dict:
         "is_active": shop.is_active,
         "created_at": shop.created_at.isoformat(),
     }
+
+
+@router.post("/preview")
+async def preview_shop(body: PreviewShopBody, user: CurrentUser, _access: ActiveAccess) -> dict:
+    """Validate credentials without creating a shop and return the cabinet name pulled from API."""
+    if body.marketplace == "ozon":
+        client_id = body.ozon_client_id.strip()
+        api_key = body.ozon_api_key.strip()
+        if len(client_id) < 3 or len(api_key) < 8:
+            raise HTTPException(status_code=400, detail="ozon: Client-Id и Api-Key обязательны")
+        try:
+            from wb_web.ozon.client import OzonClient
+            from wb_web.ozon.sync import fetch_ozon_seller_name  # noqa: F401
+
+            async with OzonClient(client_id=client_id, api_key=api_key) as client:
+                # Try seller/info
+                name = None
+                try:
+                    info = await client.get_seller_info()
+                    name = client.seller_display_name(info)
+                except Exception:
+                    name = None
+                # Fallback: probe reviews access so user sees if key has rights
+                feedback_access = True
+                try:
+                    await client.list_reviews(status="NEW", limit=20)
+                except Exception:
+                    feedback_access = False
+                if not name:
+                    name = f"Ozon · {client_id}"
+                return {
+                    "marketplace": "ozon",
+                    "seller_name": name,
+                    "display_name": name,
+                    "feedback_access": feedback_access,
+                    "suggested_shop_name": name,
+                }
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"Ozon API error: {exc.__class__.__name__}: {str(exc)[:200]}") from exc
+    else:
+        wb_token = body.wb_token.strip()
+        if len(wb_token) < 8:
+            raise HTTPException(status_code=400, detail="wb: token обязателен")
+        try:
+            from wb_web.wb.client import WildberriesClient
+
+            async with WildberriesClient(wb_token) as client:
+                validation = await client.validate_token(require_feedback_access=False)
+                name = validation.seller.display_name or validation.seller.name
+                return {
+                    "marketplace": "wb",
+                    "seller_name": validation.seller.name,
+                    "display_name": name,
+                    "feedback_access": validation.feedback_access,
+                    "suggested_shop_name": name,
+                }
+        except WildberriesError as exc:
+            raise _wb_http_error(exc) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"WB API error: {exc.__class__.__name__}") from exc
 
 
 @router.post("", status_code=201)
@@ -88,6 +190,35 @@ async def create_shop(body: CreateShopBody, user: CurrentUser, session: SessionD
             status_code=422,
             detail=f"unknown niche_ids: {unknown}. available: {sorted(available)}",
         )
+    # If name left empty — pull it from marketplace API
+    resolved_seller_name: str | None = None
+    if not name:
+        if body.marketplace == "ozon":
+            resolved_seller_name = await _resolve_ozon_display_name(body.ozon_client_id, body.ozon_api_key)
+            if resolved_seller_name:
+                name = resolved_seller_name
+            else:
+                cid = body.ozon_client_id.strip()
+                if cid:
+                    name = f"Ozon {cid[:4]}…{cid[-2:]}" if len(cid) > 6 else f"Ozon {cid}"
+                else:
+                    raise HTTPException(status_code=400, detail="Укажите Client-Id/Api-Key или название кабинета вручную")
+        else:
+            resolved_seller_name = await _resolve_wb_display_name(body.wb_token)
+            if resolved_seller_name:
+                name = resolved_seller_name
+            else:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Не удалось получить название кабинета из WB API — укажите название вручную или проверьте токен",
+                )
+        name = name.strip()[:200]
+        if not name:
+            raise HTTPException(status_code=400, detail="Название кабинета не удалось определить — укажите вручную")
+    # Validate final name
+    if not name or len(name) > 200:
+        raise HTTPException(status_code=400, detail="Название кабинета должно быть 1..200 символов")
+
     encryptor = SecretEncryptor.from_settings()
     if body.marketplace == "ozon":
         client_id = body.ozon_client_id.strip()
@@ -99,6 +230,7 @@ async def create_shop(body: CreateShopBody, user: CurrentUser, session: SessionD
             name=name,
             marketplace="ozon",
             wb_token_encrypted="",
+            wb_seller_name=resolved_seller_name,
             ozon_client_id=client_id,
             ozon_api_key_encrypted=encryptor.encrypt(api_key),
             niche_ids=body.niche_ids,
@@ -113,6 +245,7 @@ async def create_shop(body: CreateShopBody, user: CurrentUser, session: SessionD
             name=name,
             marketplace="wb",
             wb_token_encrypted=encryptor.encrypt(wb_token),
+            wb_seller_name=resolved_seller_name,
             niche_ids=body.niche_ids,
             mode="manual",
         )

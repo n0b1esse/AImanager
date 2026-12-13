@@ -204,3 +204,29 @@ class OzonClient:
             {"review_id": review_id, "text": text, "mark_review_as_processed": mark_processed},
             retry=False,
         )
+
+    async def get_seller_info(self) -> dict[str, Any]:
+        """Fetch seller cabinet info. Returns raw dict with 'company' etc.
+
+        Uses POST /v1/seller/info — body is empty JSON.
+        """
+        payload = (await self._post("/v1/seller/info", {})).json()
+        if not isinstance(payload, dict):
+            raise OzonClientError("Invalid seller/info response")
+        return payload
+
+    def seller_display_name(self, info: dict[str, Any]) -> str | None:
+        """Extract human name from seller/info payload."""
+        company = info.get("company") if isinstance(info, dict) else None
+        if isinstance(company, dict):
+            # Prefer legal_name, then name
+            for key in ("legal_name", "name", "title"):
+                val = company.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+        # Fallback to top-level name
+        for key in ("name", "title", "seller_name"):
+            val = info.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return None

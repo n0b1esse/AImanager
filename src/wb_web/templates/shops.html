@@ -3,7 +3,7 @@
 {% block content %}
 <div class="row" style="justify-content:space-between">
   <h1>Магазины</h1>
-  <button class="btn small ghost" onclick="document.getElementById('add-shop').scrollIntoView({behavior:'smooth'})">+ Добавить</button>
+  <button class="btn small ghost" onclick="document.getElementById('add-shop').scrollIntoView({behavior:'smooth'})">+ Добавить кабинет</button>
 </div>
 
 {% for shop in shops %}
@@ -20,10 +20,10 @@
     </div>
     <div class="row">
       <form method="post" action="/app/shops/{{ shop.id }}/verify">
-        <button class="btn small" type="submit" {% if not access.allowed %}disabled title="Подписка неактивна"{% endif %}>Проверить WB</button>
+        <button class="btn small" type="submit">Проверить</button>
       </form>
       <form method="post" action="/app/shops/{{ shop.id }}/sync">
-        <button class="btn small primary" type="submit" {% if not access.allowed %}disabled title="Подписка неактивна"{% endif %}>Синхронизировать</button>
+        <button class="btn small primary" type="submit">Синхронизировать</button>
       </form>
     </div>
   </div>
@@ -35,37 +35,230 @@
 </div>
 {% endfor %}
 
-<div class="panel" id="add-shop">
-  <h3>Подключить магазин</h3>
-  <form method="post" action="/app/shops">
-    <label for="name">Название (как вы его видите)</label>
-    <input type="text" id="name" name="name" required maxlength="200" placeholder="Мой магазин">
+<div class="panel" id="add-shop" style="border-color:rgba(20,184,166,.25)">
+  <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
+    <h3 style="margin:0">Подключить кабинет</h3>
+    <span class="badge" style="background:rgba(20,184,166,.12);border-color:rgba(20,184,166,.35);color:#7ef0dd">2 шага</span>
+  </div>
+  <p class="muted small" style="margin:0 0 16px">Выберите маркетплейс → вставьте ключ → нажмите <b>Подключить</b>. Название подтянем сами из кабинета, ниши — по желанию.</p>
 
-    <label for="marketplace">Маркетплейс</label>
-    <select id="marketplace" name="marketplace">
+  {% if not access.allowed %}
+  <div class="flash warn" style="margin-bottom:14px">
+    {% if access.reason == "trial_expired" %}Пробный период закончился.{% else %}Подписка неактивна ({{ access.state }}).{% endif %}
+    Подключение новых кабинетов требует оплаты.
+    {% if is_admin %}Вы — админ: попросите владельца включить льготу «без подписки» в <a href="/app/admin">Админке</a>.{% else %}<a href="/app/billing">Оплатить подписку →</a>{% endif %}
+  </div>
+  {% endif %}
+
+  <form method="post" action="/app/shops" id="add-shop-form" novalidate>
+    <!-- Маркетплейс -->
+    <label style="margin-bottom:6px;font-weight:600;color:var(--text)">1 — Маркетплейс</label>
+    <div class="mp-tiles" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px">
+      <button type="button" class="mp-tile active" data-mp="wb" aria-pressed="true" style="padding:14px 12px;border-radius:12px;border:2px solid #cb11f5;background:rgba(203,17,245,.10);cursor:pointer;text-align:left;display:flex;align-items:center;gap:12px">
+        <span style="width:36px;height:36px;border-radius:10px;background:#cb11f5;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px">WB</span>
+        <span>
+          <span style="display:block;font-weight:700;color:var(--text);font-size:14px">Wildberries</span>
+          <span class="muted small">1 ключ</span>
+        </span>
+        <span class="mp-check" style="margin-left:auto;width:18px;height:18px;border-radius:50%;background:#cb11f5;color:#fff;display:flex;align-items:center;justify-content:center;font-size:12px">✓</span>
+      </button>
+      <button type="button" class="mp-tile" data-mp="ozon" aria-pressed="false" style="padding:14px 12px;border-radius:12px;border:1px solid var(--border);background:var(--panel-2);cursor:pointer;text-align:left;display:flex;align-items:center;gap:12px">
+        <span style="width:36px;height:36px;border-radius:10px;background:#005bff;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px">OZ</span>
+        <span>
+          <span style="display:block;font-weight:700;color:var(--text);font-size:14px">Ozon</span>
+          <span class="muted small">2 поля</span>
+        </span>
+        <span class="mp-check" style="margin-left:auto;width:18px;height:18px;border-radius:50%;border:1px solid var(--border);color:transparent;display:flex;align-items:center;justify-content:center;font-size:12px">✓</span>
+      </button>
+    </div>
+    <select id="marketplace" name="marketplace" style="display:none">
       <option value="wb" selected>Wildberries</option>
       <option value="ozon">Ozon</option>
     </select>
 
-    <label for="wb_token">WB API-токен <span class="muted">(категория «Вопросы и отзывы»; хранится зашифрованно)</span></label>
-    <input type="text" id="wb_token" name="wb_token" minlength="0" placeholder="ey... — только для Wildberries" autocomplete="off">
+    <!-- Скрытое название — автоподтяжка -->
+    <input type="hidden" id="name" name="name" value="">
 
-    <label for="ozon_client_id">Ozon Client-Id <span class="muted">(только для Ozon; ключ с правом на «Управление отзывами»)</span></label>
-    <input type="text" id="ozon_client_id" name="ozon_client_id" placeholder="например, 123456 — только для Ozon" autocomplete="off">
+    <!-- Ключи -->
+    <label style="margin-bottom:6px;font-weight:600;color:var(--text)">2 — Ключ доступа <span class="muted" style="font-weight:400">· только поля вашего маркетплейса</span></label>
 
-    <label for="ozon_api_key">Ozon Api-Key <span class="muted">(только для Ozon; хранится зашифрованно)</span></label>
-    <input type="text" id="ozon_api_key" name="ozon_api_key" placeholder="xxxxxxxxxxxx" autocomplete="off">
-
-    <label>Ниши (необязательно, можно пропустить — будет универсальный пак)</label>
-    <div class="row niches">
-      {% for nid, pack in niches.items() %}
-      <label class="row small" style="color:var(--muted);gap:6px;margin:4px 0;align-items:center"><input type="checkbox" name="niche_ids" value="{{ nid }}" style="width:auto;margin:0"> {{ pack.name }}</label>
-      {% endfor %}
+    <div id="wb-fields">
+      <input type="text" id="wb_token" name="wb_token" placeholder="Вставьте WB токен (eyJ...)" autocomplete="off" style="font-family:ui-monospace, monospace">
+      <div class="muted small" style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <span>Кабинет WB → Настройки → Доступ к API → <b>Вопросы и отзывы</b></span>
+        <button type="button" id="btn-pull-name" class="btn small ghost" style="padding:4px 8px;min-height:28px;font-size:12px;margin-left:auto">Проверить →</button>
+      </div>
     </div>
 
-    <div class="form-foot">
-      <button class="btn primary" type="submit" {% if not access.allowed %}disabled title="Подписка неактивна"{% endif %}>Подключить</button>
+    <div id="ozon-fields" style="display:none">
+      <input type="text" id="ozon_client_id" name="ozon_client_id" placeholder="Ozon Client-Id (например, 123456)" autocomplete="off" inputmode="numeric">
+      <input type="text" id="ozon_api_key" name="ozon_api_key" placeholder="Ozon Api-Key (xxxxxxxx-xxxx-...)" autocomplete="off" style="margin-top:8px;font-family:ui-monospace, monospace">
+      <div class="muted small" style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+        <span>Ozon → Настройки → API → Seller API</span>
+        <button type="button" id="btn-pull-name-oz" class="btn small ghost" style="padding:4px 8px;min-height:28px;font-size:12px;margin-left:auto">Проверить →</button>
+      </div>
+    </div>
+
+    <div id="pull-status" class="small" style="margin-top:10px;min-height:18px"></div>
+
+    <!-- Опционально: ниши свернуты -->
+    <details style="margin-top:14px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--panel-2)">
+      <summary class="small" style="cursor:pointer;color:var(--muted)">Ниши — по желанию <span class="muted">(если не выбрать — будет универсальный пак)</span></summary>
+      <div class="row niches" style="flex-direction:row;flex-wrap:wrap;gap:8px;margin-top:10px">
+        {% for nid, pack in niches.items() %}
+        <label class="row small" style="color:var(--muted);gap:6px;margin:4px 0;align-items:center;flex-direction:row;width:auto"><input type="checkbox" name="niche_ids" value="{{ nid }}" style="width:auto;margin:0"> {{ pack.name }}</label>
+        {% endfor %}
+      </div>
+    </details>
+
+    <div class="form-foot" style="margin-top:16px">
+      <button class="btn primary" type="submit" id="btn-submit" style="width:100%;justify-content:center;min-height:48px;font-size:16px">Подключить кабинет</button>
+      <div class="muted small" id="mp-hint" style="margin-top:8px;text-align:center">Нажмите — название и права проверим автоматически. На один маркетплейс можно вешать несколько кабинетов, каждый со своим ключом.</div>
     </div>
   </form>
 </div>
+
+<script>
+(function(){
+  var sel = document.getElementById('marketplace');
+  var wbFields = document.getElementById('wb-fields');
+  var ozonFields = document.getElementById('ozon-fields');
+  var tiles = document.querySelectorAll('.mp-tile');
+  var nameInput = document.getElementById('name');
+  var wbToken = document.getElementById('wb_token');
+  var ozonId = document.getElementById('ozon_client_id');
+  var ozonKey = document.getElementById('ozon_api_key');
+  var pullBtn = document.getElementById('btn-pull-name');
+  var pullBtnOz = document.getElementById('btn-pull-name-oz');
+  var pullStatus = document.getElementById('pull-status');
+  var mpHint = document.getElementById('mp-hint');
+  var submitBtn = document.getElementById('btn-submit');
+
+  function setMp(mp){
+    sel.value = mp;
+    tiles.forEach(function(t){
+      var isActive = t.getAttribute('data-mp') === mp;
+      t.classList.toggle('active', isActive);
+      t.setAttribute('aria-pressed', String(isActive));
+      if(isActive){
+        t.style.border = mp === 'wb' ? '2px solid #cb11f5' : '2px solid #005bff';
+        t.style.background = mp === 'wb' ? 'rgba(203,17,245,.10)' : 'rgba(0,91,255,.12)';
+        var check = t.querySelector('.mp-check');
+        if(check){ check.style.background = mp === 'wb' ? '#cb11f5' : '#005bff'; check.style.color = '#fff'; check.style.borderColor = 'transparent'; }
+      } else {
+        t.style.border = '1px solid var(--border)';
+        t.style.background = 'var(--panel-2)';
+        var check2 = t.querySelector('.mp-check');
+        if(check2){ check2.style.background = 'transparent'; check2.style.color = 'transparent'; check2.style.borderColor = 'var(--border)'; }
+      }
+    });
+    var isWb = mp === 'wb';
+    wbFields.style.display = isWb ? '' : 'none';
+    ozonFields.style.display = isWb ? 'none' : '';
+    if(isWb){ mpHint.textContent = 'Для Wildberries достаточно одного токена.'; }
+    else { mpHint.textContent = 'Для Ozon нужен Client-Id и Api-Key (права «Отзывы»).'; }
+    pullStatus.textContent = '';
+    pullStatus.style.color = 'var(--muted)';
+    // clear hidden name so backend will re-pull fresh
+    // keep if user already had a checked name — optional
+  }
+
+  tiles.forEach(function(t){
+    t.addEventListener('click', function(){ setMp(t.getAttribute('data-mp')); });
+  });
+  sel.addEventListener('change', function(){ setMp(sel.value); });
+  setMp(sel.value || 'wb');
+
+  async function doPull(showSuccess){
+    var mp = sel.value;
+    var body = new FormData();
+    body.append('marketplace', mp);
+    if(mp === 'wb'){
+      if(!wbToken.value.trim() || wbToken.value.trim().length < 8){
+        pullStatus.textContent = 'Вставьте WB токен (минимум 8 символов).';
+        pullStatus.style.color = '#ffb3b3';
+        return false;
+      }
+      body.append('wb_token', wbToken.value.trim());
+    } else {
+      if(!ozonId.value.trim() || !ozonKey.value.trim()){
+        pullStatus.textContent = 'Заполните Client-Id и Api-Key.';
+        pullStatus.style.color = '#ffb3b3';
+        return false;
+      }
+      body.append('ozon_client_id', ozonId.value.trim());
+      body.append('ozon_api_key', ozonKey.value.trim());
+    }
+    var btn = mp==='wb'?pullBtn:pullBtnOz;
+    if(btn){ btn.disabled=true; var orig=btn.textContent; btn.textContent='⏳'; }
+    pullStatus.textContent = 'Проверяем ключ…';
+    pullStatus.style.color = 'var(--muted)';
+    try{
+      var resp = await fetch('/app/shops/preview', {method:'POST', body: body, credentials:'same-origin'});
+      var data = await resp.json().catch(function(){ return {ok:false, error:'Некорректный ответ'}; });
+      if(!resp.ok || !data.ok){
+        pullStatus.textContent = data.error || ('Ошибка ' + resp.status);
+        pullStatus.style.color = '#ffb3b3';
+        return false;
+      } else {
+        var suggested = data.suggested_name || data.display_name || '';
+        if(suggested){ nameInput.value = suggested; }
+        var acc = data.feedback_access ? 'доступ к отзывам ✓' : 'нет доступа к отзывам — проверьте права ключа';
+        pullStatus.innerHTML = '✓ Найден кабинет: <b>«' + suggested.replace(/</g,'&lt;') + '»</b> · ' + acc;
+        pullStatus.style.color = '#8af0ba';
+        return true;
+      }
+    } catch(e){
+      pullStatus.textContent = 'Сеть недоступна: ' + e;
+      pullStatus.style.color = '#ffb3b3';
+      return false;
+    } finally {
+      if(btn){ btn.disabled=false; btn.textContent=orig; }
+    }
+  }
+  if(pullBtn) pullBtn.addEventListener('click', function(){ doPull(true); });
+  if(pullBtnOz) pullBtnOz.addEventListener('click', function(){ doPull(true); });
+
+  var form = document.getElementById('add-shop-form');
+  form.addEventListener('submit', function(e){
+    var mp = sel.value;
+    // минимальная клиентская валидация — остальное бэкенд
+    if(mp === 'wb'){
+      if(wbToken.value.trim().length < 8){
+        e.preventDefault();
+        pullStatus.textContent = 'Вставьте WB токен. Его можно скопировать в кабинете WB за 30 секунд.';
+        pullStatus.style.color = '#ffb3b3';
+        wbToken.focus();
+        return false;
+      }
+    } else {
+      if(ozonId.value.trim().length < 3 || ozonKey.value.trim().length < 8){
+        e.preventDefault();
+        pullStatus.textContent = 'Заполните оба поля Ozon.';
+        pullStatus.style.color = '#ffb3b3';
+        (ozonId.value.trim().length<3?ozonId:ozonKey).focus();
+        return false;
+      }
+    }
+    // не блокируем отправку — даже если не делали "Проверить", бэкенд сам подтянет имя
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Подключаем…';
+    // allow submit
+  });
+
+  // Автопроверка через 800мс после ввода — без клика на "Проверить"
+  var timer=null;
+  function schedule(){
+    clearTimeout(timer);
+    timer=setTimeout(function(){
+      var mp=sel.value;
+      if(mp==='wb' && wbToken.value.trim().length>=20) doPull(false);
+      if(mp==='ozon' && ozonId.value.trim().length>=3 && ozonKey.value.trim().length>=20) doPull(false);
+    }, 800);
+  }
+  wbToken.addEventListener('input', schedule);
+  ozonId.addEventListener('input', schedule);
+  ozonKey.addEventListener('input', schedule);
+})();
+</script>
 {% endblock %}

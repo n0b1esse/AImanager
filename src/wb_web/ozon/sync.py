@@ -20,20 +20,46 @@ class OzonSyncResult:
 
 
 async def verify_ozon_connection(shop: Shop, *, client: OzonClient | None = None) -> dict:
-    """Smoke-check: fetch first page of NEW reviews (small). Caller persists nothing."""
+    """Smoke-check: fetch seller info + first page of NEW reviews."""
     own_client = client is None
     client = client or OzonClient.from_shop(shop)
     try:
-        page = await client.list_reviews(status="NEW", limit=20)
+        seller_name: str | None = None
+        display_name = "Ozon Seller API"
+        try:
+            info = await client.get_seller_info()
+            seller_name = client.seller_display_name(info)
+            if seller_name:
+                display_name = seller_name
+        except Exception:
+            # seller/info may be unavailable for some keys — non-fatal
+            pass
+        # Probe review access as well
+        try:
+            page = await client.list_reviews(status="NEW", limit=20)
+            feedback_access = True
+            preview = len(page.reviews)
+        except Exception:
+            feedback_access = False
+            preview = 0
         return {
-            "seller_name": None,
-            "display_name": "Ozon Seller API",
-            "feedback_access": True,
-            "unanswered_preview": len(page.reviews),
+            "seller_name": seller_name,
+            "display_name": display_name,
+            "feedback_access": feedback_access,
+            "unanswered_preview": preview,
         }
     finally:
         if own_client:
             await client.aclose()
+
+
+async def fetch_ozon_seller_name(client: OzonClient) -> str | None:
+    """Try to get a human cabinet name for Ozon; returns None on failure."""
+    try:
+        info = await client.get_seller_info()
+        return client.seller_display_name(info)
+    except Exception:
+        return None
 
 
 async def sync_ozon_reviews(

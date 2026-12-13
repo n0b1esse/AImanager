@@ -179,6 +179,7 @@ class AdminUser(Base):
     role: Mapped[str] = mapped_column(String(16), default="support")  # owner | support
     totp_secret_encrypted: Mapped[str] = mapped_column(Text, default="")
     totp_enabled: Mapped[bool] = mapped_column(default=False)
+    billing_exempt: Mapped[bool] = mapped_column(default=False)  # if True, subscription gate is bypassed
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, server_default=func.now())
 
 
