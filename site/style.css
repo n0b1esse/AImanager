@@ -158,7 +158,7 @@ h2 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.3px; margin: 0 0 14px
 /* footer */
 .footer { border-top: 1px solid var(--border); padding: 34px 0; }
 .footer-banner { padding: 8px 0 28px; }
-.footer-banner img { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--border); }
+.footer-banner img { display: block; width: 100%; max-width: 720px; height: auto; margin: 0 auto; border-radius: var(--radius); border: 1px solid var(--border); }
 .footer-inner { display: flex; justify-content: space-between; gap: 30px; align-items: flex-start; }
 .logo.small { font-size: 16px; }
 .footer p { margin: 8px 0 0; font-size: 13px; }
