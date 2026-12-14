@@ -156,7 +156,16 @@ h2 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.3px; margin: 0 0 14px
 #wl-note { min-height: 20px; }
 
 /* footer */
-.footer { border-top: 1px solid var(--border); padding: 34px 0; }
+.footer { position: relative; overflow: hidden; border-top: 1px solid var(--border); padding: 34px 0; }
+/* Обложка фоном на правую половину футера: только свечение, текст поверх */
+.footer::after {
+  content: ""; position: absolute; top: 0; right: 0; bottom: 0; width: 58%;
+  background: url("/og-cover-1200x630.png") no-repeat right center / cover;
+  opacity: .38; pointer-events: none;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 38%);
+  mask-image: linear-gradient(to right, transparent, #000 38%);
+}
+.footer-inner { position: relative; z-index: 1; }
 .logo.footer-brand img { display: block; width: 200px; height: auto; border: 0; }
 .footer-inner { display: flex; justify-content: space-between; gap: 30px; align-items: flex-start; }
 .logo.small { font-size: 16px; }
@@ -252,5 +261,6 @@ h2 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -0.3px; margin: 0 0 14px
   .waitlist-form select { min-height: 48px; }
   .hero-ctas .btn { width: 100%; justify-content: center; }
   .footer-inner { gap: 18px; }
+  .footer::after { width: 100%; opacity: .18; }
   .section { padding: 52px 0; }
 }
