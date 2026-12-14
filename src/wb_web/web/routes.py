@@ -971,8 +971,20 @@ async def admin_llm_models_preview(
         return JSONResponse({"detail": "owner required"}, status_code=403)
     base_url = (body.base_url or "").strip().rstrip("/")
     api_key = (body.api_key or "").strip()
+    # Base URL hidden — auto-infer if empty (after key)
     if not base_url or not base_url.startswith(("http://", "https://")):
-        return JSONResponse({"detail": "Укажите корректный Base URL (http/https), например https://openrouter.ai/api/v1"}, status_code=400)
+        if not api_key:
+            return JSONResponse({"detail": "Укажите Base URL или API-ключ (выбери пресет OpenRouter/Z.ai)"}, status_code=400)
+        # infer from key prefix
+        if api_key.startswith("sk-or-"):
+            base_url = "https://openrouter.ai/api/v1"
+        elif api_key.startswith("sk-proj-") or api_key.startswith("sk-"):
+            base_url = "https://api.openai.com/v1"
+        else:
+            # default: try OpenRouter first, backend will fallback to Z.ai if needed
+            base_url = "https://openrouter.ai/api/v1"
+        if not base_url.startswith(("http://", "https://")):
+            return JSONResponse({"detail": "Не удалось определить Base URL, открой «Дополнительно» и укажи его"}, status_code=400)
     # If user pasted a console URL (…/console/…/models) — it's a web page, not API.
     if "/console" in base_url.lower():
         return JSONResponse(
@@ -1114,6 +1126,16 @@ async def admin_llm_add(
     if admin.role != "owner":
         return _with_msg("/app/admin", "Роль support: доступ только для просмотра", "err")
     label, base_url = label.strip(), base_url.strip()
+    # Base URL hidden — auto-infer if empty
+    if not base_url or not base_url.startswith(("http://", "https://")):
+        ak = api_key.strip()
+        if ak.startswith("sk-or-"):
+            base_url = "https://openrouter.ai/api/v1"
+        elif ak.startswith("sk-proj-") or ak.startswith("sk-"):
+            base_url = "https://api.openai.com/v1"
+        elif ak:
+            # try Z.ai as fallback for custom
+            base_url = "https://open.bigmodel.cn/api/paas/v4"
     model_list = [m.strip() for m in models.split(",") if m.strip()]
     # Minimal: label optional — auto from host; models optional — try to pull from API if empty
     if not label:
