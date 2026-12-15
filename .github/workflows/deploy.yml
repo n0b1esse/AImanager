@@ -51,6 +51,11 @@ jobs:
       PRICE_STARTER: ${{ secrets.PRICE_STARTER }}
       PRICE_PRO: ${{ secrets.PRICE_PRO }}
       PRICE_BUSINESS: ${{ secrets.PRICE_BUSINESS }}
+      PRICE_CURRENCY: ${{ secrets.PRICE_CURRENCY }}
+      PAYMENT_PROVIDER: ${{ secrets.PAYMENT_PROVIDER }}
+      YOOKASSA_SHOP_ID: ${{ secrets.YOOKASSA_SHOP_ID }}
+      YOOKASSA_SECRET_KEY: ${{ secrets.YOOKASSA_SECRET_KEY }}
+      YOOKASSA_RETURN_URL: ${{ secrets.YOOKASSA_RETURN_URL }}
       # Direct sign-in is forbidden in production (P0-1). Kept only as an explicit opt-in for local dev.
       DIRECT_LOGIN: ${{ secrets.DIRECT_LOGIN || 'false' }}
 
@@ -85,6 +90,8 @@ jobs:
               "SESSION_SECRET", "SENTRY_DSN", "OWNER_EMAILS", "ADMIN_SUPPORT_EMAILS",
               "PUBLIC_BASE_URL", "MAIL_FROM", "SMTP_HOST", "SMTP_PORT", "SMTP_USER",
               "SMTP_PASSWORD", "SMTP_STARTTLS", "PRICE_STARTER", "PRICE_PRO", "PRICE_BUSINESS",
+              "PRICE_CURRENCY", "PAYMENT_PROVIDER",
+              "YOOKASSA_SHOP_ID", "YOOKASSA_SECRET_KEY", "YOOKASSA_RETURN_URL",
               "DIRECT_LOGIN",
           ]
           defaults = {
@@ -97,6 +104,9 @@ jobs:
               "PRICE_STARTER": "0",
               "PRICE_PRO": "0",
               "PRICE_BUSINESS": "0",
+              "PRICE_CURRENCY": "KGS",
+              "PAYMENT_PROVIDER": "manual",
+              "YOOKASSA_RETURN_URL": "https://avto-otvetchik.com/app/billing",
               "DIRECT_LOGIN": "false",  # P0-1: production must use magic-link email
           }
           lines = [f"{k}={os.environ.get(k) or defaults.get(k, '')}" for k in keys]

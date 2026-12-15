@@ -32,6 +32,26 @@
     <a class="btn small ghost" href="/app/shops/{{ shop.id }}/ai">Настройки ИИ →</a>
     <a class="btn small ghost" href="/app/reviews?shop_id={{ shop.id }}">Отзывы →</a>
   </div>
+
+  <details style="margin-top:10px;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--panel-2)">
+    <summary class="small" style="cursor:pointer;color:var(--muted)">Заменить ключ / удалить кабинет</summary>
+    <p class="muted small" style="margin:8px 0">Если «Синхронизация» даёт 403 — создайте новый токен в WB → Настройки → Доступ к API с категорией <b>«Вопросы и отзывы»</b> и вставьте сюда. Удаление сносит и очередь отзывов кабинета.</p>
+    {% if shop.marketplace == 'ozon' %}
+    <form method="post" action="/app/shops/{{ shop.id }}/token" style="display:flex;gap:8px;flex-wrap:wrap">
+      <input type="text" name="ozon_client_id" placeholder="Новый Client-Id" style="flex:1;min-width:140px">
+      <input type="text" name="ozon_api_key" placeholder="Новый Api-Key" style="flex:2;min-width:200px">
+      <button class="btn small" type="submit">Обновить ключ</button>
+    </form>
+    {% else %}
+    <form method="post" action="/app/shops/{{ shop.id }}/token" style="display:flex;gap:8px;flex-wrap:wrap">
+      <input type="text" name="wb_token" placeholder="Новый WB токен (eyJ...)" style="flex:1;min-width:220px;font-family:ui-monospace, monospace">
+      <button class="btn small" type="submit">Обновить токен</button>
+    </form>
+    {% endif %}
+    <form method="post" action="/app/shops/{{ shop.id }}/delete" style="margin-top:8px" onsubmit="return confirm('Удалить кабинет «{{ shop.name }}» и все его отзывы?')">
+      <button class="btn small ghost" type="submit" style="color:#ff9d9d">Удалить кабинет</button>
+    </form>
+  </details>
 </div>
 {% endfor %}
 

@@ -357,11 +357,27 @@ async def shops_preview(
             return JSONResponse({"ok": False, "error": "WB токен слишком короткий"}, status_code=400)
         try:
             from wb_web.wb.client import WildberriesClient
+            from wb_web.wb.errors import WildberriesError, user_message_for
 
             async with WildberriesClient(wb_token) as client:
                 validation = await client.validate_token(require_feedback_access=False)
                 name = validation.seller.display_name or validation.seller.name
                 return JSONResponse({"ok": True, "marketplace": "wb", "display_name": name, "suggested_name": name, "feedback_access": validation.feedback_access, "seller_name": validation.seller.name})
+        except WildberriesError as exc:
+            title, hint = user_message_for(exc)
+            logger.warning(
+                "shop preview failed",
+                extra={
+                    "user_id": user.id,
+                    "status_code": getattr(exc, "status_code", None),
+                    "request_id": getattr(exc, "request_id", None),
+                    "action": exc.__class__.__name__,
+                },
+            )
+            mapped = 403 if exc.__class__.__name__ == "WildberriesPermissionError" else 502
+            if exc.__class__.__name__ == "WildberriesAuthenticationError":
+                mapped = 400
+            return JSONResponse({"ok": False, "error": f"{title} {hint}"}, status_code=mapped)
         except Exception as exc:
             return JSONResponse({"ok": False, "error": f"WB API: {exc.__class__.__name__}: {str(exc)[:200]}"}, status_code=502)
 
@@ -480,6 +496,99 @@ async def _owned_shop(session: SessionDep, user: User, shop_id: int) -> Shop | N
     ).scalar_one_or_none()
 
 
+@router.post("/app/shops/{shop_id}/token")
+async def shop_update_token(
+    request: Request,
+    session: SessionDep,
+    shop_id: int,
+    wb_token: Annotated[str, Form()] = "",
+    ozon_client_id: Annotated[str, Form()] = "",
+    ozon_api_key: Annotated[str, Form()] = "",
+):
+    """Заменить ключ кабинета без пересоздания магазина (фикс 403)."""
+    user, access, _ = await _ctx(request, session)
+    _require_access(access)
+    shop = await _owned_shop(session, user, shop_id)
+    if shop is None:
+        return _with_msg("/app/shops", "Магазин не найден", "err")
+    encryptor = SecretEncryptor.from_settings()
+    try:
+        if shop.marketplace == "ozon":
+            client_id = ozon_client_id.strip()
+            api_key = ozon_api_key.strip()
+            if len(client_id) < 3 or len(api_key) < 8:
+                return _with_msg("/app/shops", "Ozon: укажите Client-Id и Api-Key (>= 8 символов)", "err")
+            from wb_web.ozon.client import OzonClient
+
+            async with OzonClient(client_id=client_id, api_key=api_key) as cli:
+                try:
+                    info = await cli.get_seller_info()
+                    shop.wb_seller_name = cli.seller_display_name(info) or shop.wb_seller_name
+                except Exception:
+                    pass
+            shop.ozon_client_id = client_id
+            shop.ozon_api_key_encrypted = encryptor.encrypt(api_key)
+            await session.commit()
+            await track(session, event="shop.token_updated", user_id=user.id, shop_id=shop.id)
+            return _with_msg("/app/shops", "Ключ Ozon обновлён. Нажмите «Проверить», затем «Синхронизировать».")
+        else:
+            from wb_web.wb.client import WildberriesClient
+            from wb_web.wb.errors import WildberriesError, user_message_for
+
+            token = wb_token.strip()
+            if len(token) < 8:
+                return _with_msg("/app/shops", "WB токен короче 8 символов", "err")
+            try:
+                async with WildberriesClient(token) as cli:
+                    validation = await cli.validate_token(require_feedback_access=False)
+                    shop.wb_seller_name = validation.seller.name or shop.wb_seller_name
+                    has_feedback = validation.feedback_access
+            except WildberriesError as exc:
+                title, hint = user_message_for(exc)
+                logger.warning(
+                    "shop token update failed",
+                    extra={
+                        "user_id": user.id,
+                        "shop_id": shop.id,
+                        "status_code": getattr(exc, "status_code", None),
+                        "request_id": getattr(exc, "request_id", None),
+                        "action": exc.__class__.__name__,
+                    },
+                )
+                return _with_msg("/app/shops", f"Новый токен не принят: {title} {hint}", "err")
+            shop.wb_token_encrypted = encryptor.encrypt(token)
+            await session.commit()
+            await track(session, event="shop.token_updated", user_id=user.id, shop_id=shop.id)
+            if has_feedback is False:
+                from wb_web.wb.errors import WB_FIX_HINT
+
+                return _with_msg(
+                    "/app/shops",
+                    f"Токен сохранён, продавец найден, но доступа к отзывам нет. {WB_FIX_HINT}",
+                    "warn",
+                )
+            return _with_msg("/app/shops", "Токен обновлён. Нажмите «Проверить», затем «Синхронизировать».")
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "shop token update failed", extra={"user_id": user.id, "shop_id": shop.id, "action": type(exc).__name__}
+        )
+        return _with_msg("/app/shops", f"Не удалось обновить ключ: {exc.__class__.__name__}", "err")
+
+
+@router.post("/app/shops/{shop_id}/delete")
+async def shop_delete(request: Request, session: SessionDep, shop_id: int):
+    user, access, _ = await _ctx(request, session)
+    _require_access(access)
+    shop = await _owned_shop(session, user, shop_id)
+    if shop is None:
+        return _with_msg("/app/shops", "Магазин не найден", "err")
+    name = shop.name
+    await session.delete(shop)
+    await session.commit()
+    await track(session, event="shop.delete", user_id=user.id, shop_id=shop_id)
+    return _with_msg("/app/shops", f"Кабинет «{name}» удалён вместе с очередью")
+
+
 @router.post("/app/shops/{shop_id}/verify")
 async def shop_verify(request: Request, session: SessionDep, shop_id: int):
     user, access, _ = await _ctx(request, session)
@@ -497,8 +606,33 @@ async def shop_verify(request: Request, session: SessionDep, shop_id: int):
         if result.get("seller_name"):
             shop.wb_seller_name = result["seller_name"]
             await session.commit()
+        # Подсветить отсутствие прав на отзывы даже при успешном seller-info.
+        if result.get("feedback_access") is False:
+            from wb_web.wb.errors import WB_FIX_HINT
+
+            return _with_msg(
+                "/app/shops",
+                f"Продавец найден ({result.get('display_name')}), но нет доступа к отзывам. {WB_FIX_HINT}",
+                "warn",
+            )
         return _with_msg("/app/shops", f"Подключение работает: {result.get('display_name')}")
     except Exception as exc:  # noqa: BLE001 — operator-safe message only
+        from wb_web.wb.errors import WildberriesError, user_message_for
+
+        if isinstance(exc, WildberriesError):
+            title, hint = user_message_for(exc)
+            logger.warning(
+                "shop verify failed",
+                extra={
+                    "user_id": user.id,
+                    "shop_id": shop.id,
+                    "status_code": getattr(exc, "status_code", None),
+                    "request_id": getattr(exc, "request_id", None),
+                    "action": exc.__class__.__name__,
+                },
+            )
+            return _with_msg("/app/shops", f"{title} {hint}", "err")
+        logger.warning("shop verify failed", extra={"user_id": user.id, "shop_id": shop.id, "action": type(exc).__name__})
         return _with_msg("/app/shops", f"Маркетплейс недоступен: {exc.__class__.__name__}", "err")
 
 
@@ -521,6 +655,23 @@ async def shop_sync(request: Request, session: SessionDep, shop_id: int):
             f"Синхронизировано: получено {result.fetched}, новых {result.created}, обновлено {result.updated}",
         )
     except Exception as exc:  # noqa: BLE001
+        from wb_web.wb.errors import WildberriesError, user_message_for
+
+        if isinstance(exc, WildberriesError):
+            title, hint = user_message_for(exc)
+            logger.warning(
+                "shop sync failed",
+                extra={
+                    "user_id": user.id,
+                    "shop_id": shop.id,
+                    "status_code": getattr(exc, "status_code", None),
+                    "request_id": getattr(exc, "request_id", None),
+                    "action": exc.__class__.__name__,
+                },
+            )
+            # Короткий flash + полная подсказка: шаблон показывает msg целиком.
+            return _with_msg("/app/shops", f"{title} {hint}", "err")
+        logger.warning("shop sync failed", extra={"user_id": user.id, "shop_id": shop.id, "action": type(exc).__name__})
         return _with_msg("/app/shops", f"Синхронизация не удалась: {exc.__class__.__name__}", "err")
 
 
@@ -746,6 +897,27 @@ async def review_publish(request: Request, session: SessionDep, shop_id: int, re
             )
         return _with_msg("/app/reviews", f"Публикация: {result.outcome}", "warn")
     except Exception as exc:  # noqa: BLE001 — safe class name only
+        from wb_web.wb.errors import WildberriesError, user_message_for
+
+        if isinstance(exc, WildberriesError):
+            title, hint = user_message_for(exc)
+            logger.warning(
+                "review publish failed",
+                extra={
+                    "user_id": user.id,
+                    "shop_id": shop_id,
+                    "review_id": review_id,
+                    "status_code": getattr(exc, "status_code", None),
+                    "request_id": getattr(exc, "request_id", None),
+                    "action": exc.__class__.__name__,
+                },
+            )
+            return _with_msg("/app/reviews", f"{title} {hint}", "err")
+        # Ozon / адаптер: класс безопасен, текста с секретами нет.
+        logger.warning(
+            "review publish failed",
+            extra={"user_id": user.id, "shop_id": shop_id, "review_id": review_id, "action": type(exc).__name__},
+        )
         return _with_msg("/app/reviews", f"WB недоступен: {exc.__class__.__name__}", "err")
     finally:
         await client.aclose()

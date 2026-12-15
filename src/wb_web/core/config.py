@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     price_starter: float = 0.0
     price_pro: float = 0.0
     price_business: float = 0.0
+    price_currency: str = "KGS"
+    # Payment provider: manual (текущий, по реквизитам) | yookassa (следующий шаг).
+    # YooKassa включается отдельной задачей: create_checkout + webhook /billing/webhook/yookassa.
+    payment_provider: str = "manual"
+    yookassa_shop_id: str = ""
+    yookassa_secret_key: str = ""
+    yookassa_return_url: str = ""
     # Public base URL used in emails (e.g. https://avto-otvetchik.com). Empty in dev.
     public_base_url: str = ""
     # Comma-separated emails that become admin on first login (later: DB-driven roles).

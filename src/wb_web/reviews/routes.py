@@ -17,7 +17,9 @@ from wb_web.wb.adapter import WBReviewsAdapter
 from wb_web.wb.errors import (
     WildberriesAuthenticationError,
     WildberriesError,
+    WildberriesPermissionError,
     WildberriesRateLimitError,
+    user_message_for,
 )
 from wb_web.wb.sync import build_client_for_shop
 
@@ -144,11 +146,21 @@ async def publish_reply(shop: CurrentShop, review_id: int, session: SessionDep, 
     try:
         result = await publish_review(session, review, adapter)
     except WildberriesAuthenticationError as exc:
-        raise HTTPException(status_code=400, detail="WB token is invalid or expired") from exc
+        title, hint = user_message_for(exc)
+        raise HTTPException(status_code=400, detail={"error": exc.__class__.__name__, "message": title, "hint": hint}) from exc
+    except WildberriesPermissionError as exc:
+        title, hint = user_message_for(exc)
+        raise HTTPException(status_code=403, detail={"error": exc.__class__.__name__, "message": title, "hint": hint}) from exc
     except WildberriesRateLimitError as exc:
         raise HTTPException(status_code=429, detail={"error": "wb_rate_limit", "retry_after": getattr(exc, "retry_after", None)}) from exc
     except WildberriesError as exc:
-        raise HTTPException(status_code=502, detail="Marketplace API request failed") from exc
+        title, hint = user_message_for(exc)
+        status = getattr(exc, "status_code", None)
+        mapped = 502 if not isinstance(status, int) or not 400 <= status < 600 else status
+        detail: dict = {"error": exc.__class__.__name__, "message": title, "hint": hint}
+        if getattr(exc, "request_id", None):
+            detail["request_id"] = exc.request_id
+        raise HTTPException(status_code=mapped, detail=detail) from exc
     except Exception as exc:  # ozon client errors; message contains no secrets
         raise HTTPException(status_code=502, detail=f"Marketplace API request failed: {exc.__class__.__name__}") from exc
     finally:

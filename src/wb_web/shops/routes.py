@@ -5,6 +5,7 @@ Secrets: WB tokens are Fernet-encrypted at rest; responses carry only a mask.
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -20,11 +21,15 @@ from wb_web.niches import load_packs
 from wb_web.wb.errors import (
     WildberriesAuthenticationError,
     WildberriesError,
+    WildberriesPermissionError,
     WildberriesRateLimitError,
+    user_message_for,
 )
 from wb_web.wb.sync import sync_shop_reviews, verify_shop_connection
 
 router = APIRouter(prefix="/shops", tags=["shops"])
+
+logger = logging.getLogger("wb_web.shops")
 
 
 class CreateShopBody(BaseModel):
@@ -262,15 +267,25 @@ async def list_shops(user: CurrentUser, session: SessionDep) -> dict:
 
 
 def _wb_http_error(exc: WildberriesError) -> HTTPException:
+    title, hint = user_message_for(exc)
+    status = getattr(exc, "status_code", None) or 502
+    # Маппим WB-статусы в HTTP-статусы нашего API, сохраняя request_id для логов.
+    code = exc.__class__.__name__
+    detail: dict = {"error": code, "message": title, "hint": hint}
+    if getattr(exc, "request_id", None):
+        detail["request_id"] = exc.request_id
+    if status == 429 or isinstance(exc, WildberriesRateLimitError):
+        detail["retry_after"] = getattr(exc, "retry_after", None)
+        return HTTPException(status_code=429, detail=detail)
     if isinstance(exc, WildberriesAuthenticationError):
-        return HTTPException(status_code=400, detail="WB token is invalid or expired")
-    if isinstance(exc, WildberriesRateLimitError):
-        retry_after = getattr(exc, "retry_after", None)
-        return HTTPException(
-            status_code=429,
-            detail={"error": "wb_rate_limit", "retry_after": retry_after},
-        )
-    return HTTPException(status_code=502, detail="Wildberries API request failed")
+        return HTTPException(status_code=400, detail=detail)
+    if isinstance(exc, WildberriesPermissionError):
+        # 403 от WB — это проблема прав токена, а не нашего сервера.
+        # Отдаём 403 с понятным текстом, чтобы фронт не показывал голый класс.
+        return HTTPException(status_code=403, detail=detail)
+    # Остальное — 502 с текстом, без токенов.
+    mapped = 502 if not isinstance(status, int) or not 400 <= status < 600 else status
+    return HTTPException(status_code=mapped, detail=detail)
 
 
 @router.post("/{shop_id}/verify")
@@ -306,6 +321,59 @@ async def sync_shop(shop: CurrentShop, session: SessionDep, _access: ActiveAcces
     except Exception as exc:  # ozon client errors
         raise HTTPException(status_code=502, detail=f"Marketplace API error: {exc.__class__.__name__}") from exc
     return {"fetched": result.fetched, "created": result.created, "updated": result.updated}
+
+
+class UpdateTokenBody(BaseModel):
+    wb_token: str = Field(default="", max_length=4000)
+    ozon_client_id: str = Field(default="", max_length=64)
+    ozon_api_key: str = Field(default="", max_length=4000)
+
+
+@router.patch("/{shop_id}/token")
+async def update_shop_token(body: UpdateTokenBody, shop: CurrentShop, session: SessionDep, _access: ActiveAccess) -> dict:
+    """Заменить ключ без пересоздания магазина. Проверяет seller-info перед сохранением."""
+    from wb_web.core.events import track
+
+    encryptor = SecretEncryptor.from_settings()
+    if shop.marketplace == "ozon":
+        client_id = body.ozon_client_id.strip()
+        api_key = body.ozon_api_key.strip()
+        if len(client_id) < 3 or len(api_key) < 8:
+            raise HTTPException(status_code=400, detail="ozon: Client-Id (>=3) и Api-Key (>=8) обязательны")
+        shop.ozon_client_id = client_id
+        shop.ozon_api_key_encrypted = encryptor.encrypt(api_key)
+        await session.commit()
+        await track(session, event="shop.token_updated", user_id=shop.owner_id, shop_id=shop.id)
+        return _public(shop)
+    token = body.wb_token.strip()
+    if len(token) < 8:
+        raise HTTPException(status_code=400, detail="wb: token (>=8 символов) обязателен")
+    try:
+        from wb_web.wb.client import WildberriesClient
+
+        async with WildberriesClient(token) as client:
+            validation = await client.validate_token(require_feedback_access=False)
+            shop.wb_seller_name = validation.seller.name or shop.wb_seller_name
+            feedback_access = validation.feedback_access
+    except WildberriesError as exc:
+        raise _wb_http_error(exc) from exc
+    shop.wb_token_encrypted = encryptor.encrypt(token)
+    await session.commit()
+    await track(session, event="shop.token_updated", user_id=shop.owner_id, shop_id=shop.id)
+    out = _public(shop)
+    out["feedback_access"] = feedback_access
+    return out
+
+
+@router.delete("/{shop_id}")
+async def delete_shop(shop: CurrentShop, session: SessionDep, _access: ActiveAccess) -> dict:
+    from wb_web.core.events import track
+
+    shop_id = shop.id
+    await session.delete(shop)
+    await session.commit()
+    await track(session, event="shop.delete", user_id=shop.owner_id, shop_id=shop_id)
+    return {"ok": True, "id": shop_id}
 
 
 @router.get("/{shop_id}")

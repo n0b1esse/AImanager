@@ -80,3 +80,64 @@ class WildberriesServerError(WildberriesError):
 
 class WildberriesResponseError(WildberriesError):
     default_message = "Wildberries API returned an invalid response"
+
+
+# Человеко-понятные тексты для UI (RU). Токен и заголовки никогда сюда не попадают.
+WB_FIX_HINT = (
+    "В кабинете WB → Настройки → Доступ к API создайте новый токен, "
+    "отметьте категорию «Вопросы и отзывы» (feedbacks API), скопируйте целиком "
+    "и вставьте заново. Старый токен с неполными правами будет давать 403."
+)
+
+WB_USER_MESSAGES: dict[str, tuple[str, str]] = {
+    "WildberriesAuthenticationError": (
+        "WB-токен недействителен или истёк. Создайте новый токен и вставьте заново.",
+        "Проверьте, что скопировали токен целиком без пробелов, срок жизни токена WB — 180 дней.",
+    ),
+    "WildberriesPermissionError": (
+        "Токен без доступа к «Вопросам и отзывам» (WB вернул 403). "
+        "Продавец найден, но отзывы/вопросы закрыты для этого токена.",
+        WB_FIX_HINT,
+    ),
+    "WildberriesRateLimitError": (
+        "WB ограничил запросы (429). Подождите минуту и нажмите «Синхронизировать» ещё раз.",
+        "Если повторяется — уменьшите частоту синхронизаций.",
+    ),
+    "WildberriesPaymentRequiredError": (
+        "WB требует оплату за эту операцию (402).",
+        "Проверьте тариф WB API в кабинете продавца.",
+    ),
+    "WildberriesNotFoundError": (
+        "WB не нашёл ресурс (404). Возможно, отзыв уже удалён.",
+        "Обновите очередь кнопкой «Синхронизировать».",
+    ),
+    "WildberriesConflictError": (
+        "На этот отзыв уже есть ответ в WB (409).",
+        "Нажмите «Синхронизировать» — статус подтянется автоматически.",
+    ),
+    "WildberriesValidationError": (
+        "WB отклонил запрос (422). Проверьте текст ответа.",
+        "Ответ должен быть 2..5000 символов.",
+    ),
+    "WildberriesServerError": (
+        "WB временно недоступен (5xx). Попробуйте через минуту.",
+        "Повтор безопасен: вставка отзывов идемпотентна.",
+    ),
+    "WildberriesTransportError": (
+        "Нет связи с WB API. Проверьте интернет/VPS и попробуйте ещё раз.",
+        "Если повторяется дольше 10 минут — смотрите логи по request_id.",
+    ),
+    "WildberriesTimeoutError": (
+        "WB не ответил вовремя. Нажмите «Синхронизировать» ещё раз.",
+        "Повтор безопасен: вставка отзывов идемпотентна.",
+    ),
+}
+
+
+def user_message_for(exc: WildberriesError) -> tuple[str, str]:
+    """Вернуть (заголовок, подсказка) для показа в UI по типу ошибки."""
+    pair = WB_USER_MESSAGES.get(exc.__class__.__name__)
+    if pair is not None:
+        return pair
+    base = str(exc) or exc.default_message
+    return (f"Маркетплейс недоступен: {exc.__class__.__name__} ({base[:160]})", WB_FIX_HINT)
